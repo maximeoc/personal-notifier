@@ -30,6 +30,9 @@ log = logging.getLogger("duration_status_history")
 
 DEFAULT_HORIZON_MONTHS = 12
 PLATFORM_KEY = "__platform__"
+# Days a loan repurchased and closed by its platform (so no longer outstanding) keeps counting as buyback in the daily
+# shares (see with_bought_back()).
+BUYBACK_WINDOW_DAYS = 30
 STATE_DIR = Path(__file__).resolve().parents[1] / "diversification"
 
 FRENCH_MONTHS = (
@@ -126,6 +129,21 @@ def status_shares(durations: dict):
     if total <= 0:
         return None
     return (totals["normal"] / total, totals["late"] / total, totals["default"] / total, total, totals["buyback"] / total)
+
+
+def with_bought_back(shares, bought_back: float):
+    """`shares` ((normal, late, default, total, buyback) of the loans still outstanding) completed with `bought_back`
+    euros of loans the platform already repurchased and removed from the outstanding (e.g. Loanch buys a loan back
+    and closes it as soon as the delay is reached, so it is never seen as a buyback loan): the shares are then
+    taken over outstanding + bought back, while the total (the day's weight) stays the outstanding amount."""
+    if not shares or bought_back <= 0:
+        return shares
+    normal, late, default, total, buyback = shares
+    with_total = total + bought_back
+    return (
+        normal * total / with_total, late * total / with_total, default * total / with_total,
+        total, (buyback * total + bought_back) / with_total,
+    )
 
 
 def buyback_share(shares) -> float:

@@ -179,8 +179,10 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+from shared.duration_status_history import BUYBACK_WINDOW_DAYS
 from shared.google_sheet import (
     ISO2_TO_FRENCH_COUNTRY,
+    buyback_days_for,
     fill_current_month_amounts,
     fill_current_month_bonus_breakdown,
     fill_geographic_repartition_amounts,
@@ -403,6 +405,58 @@ def aggregate_remaining_durations(investments: list, today: date, rates: RateWei
         if rates is not None:
             base_term = (base_terms or {}).get(inv.get("loanId"))
             rates.add(originator, term, amount, inv.get("interestRate"), base_term=base_term)
+    return result
+
+
+def fetch_loan_infos(session: requests.Session, loan_ids: set, current_investments: list) -> dict:
+    """{loanId: (originatorTitle, finalPaymentDate)} of `loan_ids`, from the current investments and then from the
+    finished ones (`type=FINISHED`, same shape as CURRENT; a bought-back loan is closed so it is only there),
+    paginated until every loan is found."""
+    infos = {}
+
+    def collect(investments: list) -> None:
+        for inv in investments:
+            infos[inv.get("loanId")] = (inv.get("originatorTitle"), _parse_iso_date(inv.get("finalPaymentDate")))
+
+    collect(current_investments)
+    offset = 0
+    while not loan_ids <= infos.keys():
+        r = _get_with_relogin(session, INVESTMENTS_API_URL, params={"type": "FINISHED", "offset": offset, "pageSize": INVESTMENTS_PAGE_SIZE})
+        if not r.ok:
+            raise RuntimeError(f"Finished investments API returned status {r.status_code} (offset={offset})")
+        page = (r.json() or {}).get("data") or []
+        collect(page)
+        if len(page) < INVESTMENTS_PAGE_SIZE:
+            break
+        offset += INVESTMENTS_PAGE_SIZE
+    return infos
+
+
+def bought_back_amounts(session: requests.Session, entries: list, current_investments: list, today: date) -> dict:
+    """{originator: principal bought back by PeerBerry's guarantee over the last BUYBACK_WINDOW_DAYS days up to
+    `today`}, from the transactions' BUYBACK_PRINCIPAL rows (the loan is then closed so it is no longer in the current
+    investments). Verified live 2026-11-20: PeerBerry books EVERY repayment as BUYBACK_* (393 of 396 principal rows),
+    even a loan paid 2-25 days after its due date, so a row only counts when it is booked at least the originator's
+    buyback delay after the loan's final payment date (the investment date is no use: a long loan repaid on time is
+    booked long after it). Only originators with a buyback delay in the "durée" tab are considered (no delay = no
+    buyback)."""
+    window_start = today - timedelta(days=BUYBACK_WINDOW_DAYS - 1)
+    candidates = [
+        entry for entry in entries or []
+        if entry.get("type") == "BUYBACK_PRINCIPAL" and (booked := _entry_date(entry)) and window_start <= booked <= today
+    ]
+    if not candidates:
+        return {}
+    infos = fetch_loan_infos(session, {entry.get("loanId") for entry in candidates}, current_investments)
+    result = {}
+    for entry in candidates:
+        originator, final_payment = infos.get(entry.get("loanId"), (None, None))
+        if originator is None or final_payment is None:
+            log.warning("Bought-back loan %s ignored (no originator/final payment date found).", entry.get("loanId"))
+            continue
+        buyback_days = buyback_days_for("Peerberry", originator)
+        if buyback_days and (_entry_date(entry) - final_payment).days >= buyback_days:
+            result[originator] = result.get(originator, 0.0) + _entry_amount(entry)
     return result
 
 
@@ -1480,7 +1534,10 @@ def run() -> None:
             investments = fetch_current_investments(session)
             base_terms = fetch_loan_base_terms(session, investments)
             fill_remaining_duration_amounts(
-                "Peerberry", aggregate_remaining_durations(investments, today_date, rates, base_terms), rates=rates
+                "Peerberry",
+                aggregate_remaining_durations(investments, today_date, rates, base_terms),
+                rates=rates,
+                bought_back=bought_back_amounts(session, all_entries, investments, today_date),
             )
         except Exception:
             log.exception("Failed to update the 'durée' sheet for Peerberry.")
