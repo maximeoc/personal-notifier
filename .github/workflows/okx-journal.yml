@@ -1,9 +1,6 @@
-name: OKX vers Journal crypto
+name: OKX into Journal crypto
 
 on:
-  schedule:
-    # Les bonus dépôt OKX arrivent vers 13h07 UTC : passage quotidien en fin d'après-midi
-    - cron: "30 15 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -27,10 +24,10 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip

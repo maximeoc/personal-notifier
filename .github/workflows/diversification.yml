@@ -94,10 +94,10 @@ jobs:
       ok: ${{ steps.report.outcome == 'success' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -113,7 +113,7 @@ jobs:
           sudo apt-get update
 
       - name: Cache Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
@@ -142,7 +142,7 @@ jobs:
           playwright install-deps chromium || echo "::warning::install-deps failed (apt unreachable), continuing"
 
       - name: Restore persisted state (session cookies)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/swaper_diversification_storage_state.json
@@ -179,7 +179,7 @@ jobs:
 
       - name: Save persisted state (session cookies) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/swaper_diversification_storage_state.json
@@ -197,10 +197,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -216,7 +216,7 @@ jobs:
           sudo apt-get update
 
       - name: Cache Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
@@ -235,7 +235,7 @@ jobs:
           playwright install-deps chromium || echo "::warning::install-deps failed (apt unreachable), continuing"
 
       - name: Restore persisted state (session cookies)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/swaper_diversification_storage_state.json
@@ -263,7 +263,7 @@ jobs:
 
       - name: Save persisted state (session cookies) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/swaper_diversification_storage_state.json
@@ -281,10 +281,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -303,7 +303,7 @@ jobs:
       # persisted session stops working.
 
       - name: Restore persisted state (session + XIRR cashflow cache)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/iuvo_diversification_session_state.json
@@ -325,7 +325,7 @@ jobs:
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/iuvo_diversification_session_state.json
@@ -345,10 +345,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -367,7 +367,7 @@ jobs:
       # once the persisted session stops working.
 
       - name: Restore persisted state (session + XIRR cashflow cache)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/afranga_diversification_session_state.json
@@ -389,7 +389,7 @@ jobs:
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/afranga_diversification_session_state.json
@@ -407,10 +407,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -428,7 +428,7 @@ jobs:
       # only logging in again once the persisted session stops working.
 
       - name: Restore persisted state (session + XIRR cashflow cache)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/bienpreter_diversification_session_state.json
@@ -455,7 +455,7 @@ jobs:
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/bienpreter_diversification_session_state.json
@@ -473,10 +473,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -495,7 +495,7 @@ jobs:
       # persisted session stops working.
 
       - name: Restore persisted state (session + XIRR cashflow cache)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/lendermarket_diversification_session_state.json
@@ -518,7 +518,7 @@ jobs:
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/lendermarket_diversification_session_state.json
@@ -537,10 +537,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -561,7 +561,7 @@ jobs:
       # 2026-07-27 (see the module docstring).
 
       - name: Restore persisted state (session + XIRR cashflow cache)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/loanch_diversification_session_state.json
@@ -583,7 +583,7 @@ jobs:
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/loanch_diversification_session_state.json
@@ -601,10 +601,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -624,7 +624,7 @@ jobs:
       # stops working.
 
       - name: Restore persisted state (session + XIRR cashflow cache)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/monefit_diversification_session_state.json
@@ -646,7 +646,7 @@ jobs:
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/monefit_diversification_session_state.json
@@ -665,10 +665,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -687,7 +687,7 @@ jobs:
       # once the persisted session stops working.
 
       - name: Restore persisted state (session + XIRR cashflow cache)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/peerberry_diversification_session_state.json
@@ -709,7 +709,7 @@ jobs:
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/peerberry_diversification_session_state.json
@@ -727,10 +727,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -750,7 +750,7 @@ jobs:
       # session stops working.
 
       - name: Restore persisted state (session cookies)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/goandgrow_diversification_session_state.json
@@ -770,7 +770,7 @@ jobs:
 
       - name: Save persisted state (session cookies) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/goandgrow_diversification_session_state.json
@@ -787,10 +787,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -808,7 +808,7 @@ jobs:
       # session stops working.
 
       - name: Restore persisted state (session cookies)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/bricks_diversification_session_state.json
@@ -828,7 +828,7 @@ jobs:
 
       - name: Save persisted state (session cookies) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/bricks_diversification_session_state.json
@@ -845,10 +845,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -866,7 +866,7 @@ jobs:
       # (incl. a TOTP submission) for every month of a backfill, only
       # logging in again once the persisted session stops working.
       - name: Restore persisted state (session + XIRR cashflow cache)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/nectaro_diversification_session_state.json
@@ -888,7 +888,7 @@ jobs:
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/nectaro_diversification_session_state.json
@@ -906,10 +906,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -927,7 +927,7 @@ jobs:
       # (incl. a TOTP submission) for every month of a backfill, only
       # logging in again once the persisted session stops working.
       - name: Restore persisted state (session + XIRR cashflow cache)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/debitum_diversification_session_state.json
@@ -949,7 +949,7 @@ jobs:
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/debitum_diversification_session_state.json
@@ -967,10 +967,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -986,7 +986,7 @@ jobs:
           sudo apt-get update
 
       - name: Cache Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
@@ -1011,7 +1011,7 @@ jobs:
       # diversification/income_marketplace_diversification.py's module
       # docstring.
       - name: Restore persisted state (session + XIRR cashflow cache)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             diversification/income_marketplace_diversification_storage_state.json
@@ -1033,7 +1033,7 @@ jobs:
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             diversification/income_marketplace_diversification_storage_state.json
@@ -1048,10 +1048,10 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -1066,7 +1066,7 @@ jobs:
       # recap email (see scripts/send_diversification_recap_email.py),
       # only if an amount changed since the last email actually sent.
       - name: Restore last sent recap amounts
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: diversification/uninvested_recap_state.json
           key: uninvested-recap-state-${{ github.run_id }}
@@ -1087,7 +1087,7 @@ jobs:
 
       - name: Save last sent recap amounts
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: diversification/uninvested_recap_state.json
           key: uninvested-recap-state-${{ github.run_id }}
