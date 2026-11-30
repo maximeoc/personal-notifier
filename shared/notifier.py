@@ -894,11 +894,11 @@ def send_swaper_login_failure_email(details: str, screenshot_png: bytes | None =
         return False
 
 
-def send_site_novelties_email(site: str, novelties: list) -> bool:
-    """Sent by the liberte-financiere.net sync scripts (site = "Bilans" / "Plateformes") once per
+def send_site_novelties_email(site: str, novelties: list, domain: str = "liberte-financiere.net") -> bool:
+    """Sent by the site sync scripts (site = "Bilans" / "Plateformes" / "Risque pays") once per
     novelty the script doesn't integrate. True if the email was sent."""
     subject = f"[{site}][NOUVEAUTÉ] {len(novelties)} nouveauté(s) du site non intégrée(s)"
-    body = "\n".join(["Nouveautés détectées sur liberte-financiere.net, absentes du script de synchronisation "
+    body = "\n".join([f"Nouveautés détectées sur {domain}, absentes du script de synchronisation "
                       "(signalées une seule fois) :", "", *[f"- {n}" for n in novelties]])
     return _send_plain_email(subject, body, f"{site} novelties")
 
@@ -942,6 +942,82 @@ def send_plateformes_sync_issues_email(issues: list, error: str | None = None) -
         body_lines.append("Anomalies relevées sur liberte-financiere.net :")
         body_lines += [f"- {i}" for i in issues]
     _send_plain_email(subject, "\n".join(body_lines), "Plateformes sync issues")
+
+
+def send_risque_pays_changes_email(added: list, removed: list, modified: list) -> None:
+    """Sent by scripts/sync_risque_pays.py when the "risque pays" sheet content changed.
+    added / removed: country names. modified: dicts with name and changes (list of (column, old, new))."""
+    subject = (f"[Risque pays] {len(added)} ajout(s), {len(modified)} modification(s), "
+               f"{len(removed)} suppression(s)")
+    body_lines = ["Changements détectés dans l'onglet \"risque pays\" (p2pempire.com) :", ""]
+    if added:
+        body_lines.append(f"Ajouts ({len(added)}) :")
+        body_lines += [f"  - {name}" for name in added]
+        body_lines.append("")
+    if removed:
+        body_lines.append(f"Suppressions ({len(removed)}) :")
+        body_lines += [f"  - {name}" for name in removed]
+        body_lines.append("")
+    if modified:
+        body_lines.append(f"Modifications ({len(modified)}) :")
+        for item in modified:
+            body_lines.append(f"  {item['name']} :")
+            for column, old, new in item["changes"]:
+                body_lines.append(f"    - {column} : {old or '(vide)'} -> {new or '(vide)'}")
+        body_lines.append("")
+    _send_plain_email(subject, "\n".join(body_lines), "Risque pays changes")
+
+
+def send_risque_pays_sync_issues_email(issues: list, error: str | None = None) -> None:
+    """Sent by scripts/sync_risque_pays.py when the site data is inconsistent or when the sync crashes."""
+    if error:
+        subject = "[Risque pays][ERREUR] Échec de la synchronisation du risque pays"
+    else:
+        subject = f"[Risque pays][ALERTE] {len(issues)} anomalie(s) dans les données du site"
+    body_lines = []
+    if error:
+        body_lines += ["La synchronisation a échoué :", error, ""]
+    if issues:
+        body_lines.append("Anomalies relevées sur p2pempire.com :")
+        body_lines += [f"- {i}" for i in issues]
+    _send_plain_email(subject, "\n".join(body_lines), "Risque pays sync issues")
+
+
+def send_geo_country_columns_added_email(added_columns: list, platform: str = "") -> bool:
+    """Sent by shared/google_sheet.py when the bot creates new country columns in the
+    "répartition géographique" sheet. added_columns: (country, column letter) tuples."""
+    subject = f"[Répartition géographique] {len(added_columns)} colonne(s) pays ajoutée(s)"
+    origin = f" par le bot {platform}" if platform else ""
+    body_lines = [
+        f"Pays absent(s) de l'onglet \"répartition géographique\", colonne(s) créée(s) automatiquement{origin} "
+        "(ordre alphabétique conservé, formules d'agrégat recopiées depuis la colonne voisine) :",
+        "",
+        *(f"  - {country} : colonne {letter}" for country, letter in added_columns),
+        "",
+        "À vérifier : les renvois propres à une plateforme (lignes de section, répartitions en pourcentage "
+        "saisies à la main) ne sont posés que pour les montants que le bot connaît.",
+    ]
+    return _send_plain_email(subject, "\n".join(body_lines), "Geo country columns added")
+
+
+def send_geo_issues_email(issues: list, platform: str = "", error: str | None = None, notices: list | None = None) -> bool:
+    """Sent by shared/google_sheet.py after updating the "répartition géographique" sheet when something went
+    wrong (issues = short descriptions, error = blocking error) or when a company row was added (notices)."""
+    label = f" {platform}" if platform else ""
+    if error:
+        subject = f"[Répartition géographique{label}][ERREUR] Échec de la mise à jour"
+    elif issues:
+        subject = f"[Répartition géographique{label}][ALERTE] {len(issues)} anomalie(s)"
+    else:
+        subject = f"[Répartition géographique{label}] {len(notices or [])} société(s) ajoutée(s)"
+    body_lines = []
+    if error:
+        body_lines += ["La mise à jour de l'onglet \"répartition géographique\" a échoué :", error, ""]
+    if issues:
+        body_lines += ["Anomalies rencontrées (les autres montants ont été écrits normalement) :", *[f"- {i}" for i in issues], ""]
+    if notices:
+        body_lines += ["Ajouts automatiques :", *[f"- {n}" for n in notices]]
+    return _send_plain_email(subject, "\n".join(body_lines), "Geo issues")
 
 
 def send_missing_loans_email(platform: str, names: list, detail: str | None = None) -> None:
