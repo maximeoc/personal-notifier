@@ -2,12 +2,14 @@
 connaissent pas (nouveau champ, critère, tableau, code...).
 
 Chaque script déclare ce qu'il connaît (lu ou volontairement ignoré). Tout le reste est signalé
-dans l'email d'alerte, à chaque lancement, jusqu'à ce que le script soit mis à jour.
+une seule fois par email (notify_novelties).
 
-Gère aussi l'anti-spam des emails d'échec de synchronisation (report_failure / clear_failures)."""
+Gère aussi l'anti-spam des emails d'anomalie (report_anomalies) et d'échec de synchronisation
+(report_failure / clear_failures)."""
 import json
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -21,6 +23,8 @@ log = logging.getLogger(__name__)
 PREFIX = "Nouveauté du site non intégrée"
 # Panne réseau ou serveur (souvent passagère) : email seulement à partir de ce nombre d'échecs sans réussite entre eux.
 TRANSIENT_FAILURES_BEFORE_EMAIL = 3
+# Une anomalie absente depuis ce délai est oubliée : si elle revient, elle est de nouveau signalée.
+ANOMALY_FORGET_AFTER = timedelta(days=7)
 
 
 def _sample(value) -> str:
@@ -66,26 +70,61 @@ def _failure_kind(exc: Exception) -> tuple[str, int]:
     return f"{type(exc).__name__} : {message}", 1
 
 
-def report_failure(state_file: Path, exc: Exception, send_email: Callable[[], bool]) -> None:
+def report_failure(state_file: Path, exc: Exception, send_email: Callable[[], bool]) -> bool:
     """Envoie l'email d'échec une seule fois par cause, jusqu'à la prochaine synchronisation réussie.
-    S'il ne part pas (`send_email` renvoie False), il sera retenté au prochain échec."""
+
+    Renvoie True si l'échec est pris en charge (email envoyé à l'instant ou auparavant, ou différé pour une panne
+    passagère) : le script doit alors se terminer sans erreur, sinon GitHub envoie son propre email à chaque
+    lancement. Renvoie False si l'email devait partir et n'est pas parti (`send_email` renvoie False) : le run doit
+    rester en échec, et l'envoi sera retenté au prochain."""
     cause, threshold = _failure_kind(exc)
     state = load_state(state_file, {"notified": []})
     failure = state.setdefault("failures", {}).setdefault(cause, {"count": 0, "emailed": False})
     failure["count"] += 1
+    handled = True
     if failure["emailed"]:
         log.warning("Panne déjà signalée (échec n°%d) : pas de nouvel email.", failure["count"])
     elif failure["count"] < threshold:
         log.warning("Échec n°%d sur %d avant signalement : pas d'email pour l'instant.", failure["count"], threshold)
     else:
-        failure["emailed"] = send_email()
+        failure["emailed"] = handled = send_email()
     save_state(state_file, state)
+    if handled:
+        # Annotation GitHub Actions : le run est vert alors que la synchronisation a échoué.
+        print(f"::warning::Synchronisation en échec ({type(exc).__name__}, échec n°{failure['count']}). "
+              "Run laissé en succès pour éviter un email GitHub à chaque lancement.", flush=True)
+    return handled
 
 
 def clear_failures(state_file: Path) -> None:
     """À appeler après une synchronisation réussie : la prochaine panne sera de nouveau signalée."""
     state = load_state(state_file, {"notified": []})
     if state.pop("failures", None) is not None:
+        save_state(state_file, state)
+
+
+def _anomaly_identity(issue: str) -> str:
+    return issue.split(" illisible (")[0]  # le détail technique de l'erreur peut varier d'un lancement à l'autre
+
+
+def report_anomalies(state_file: Path, issues: list[str], send_email: Callable[[list[str]], bool]) -> None:
+    """Envoie par email les seules anomalies pas encore signalées : une anomalie qui persiste n'est pas renvoyée.
+    À appeler même sans anomalie. Elles sont mémorisées dans `state_file` seulement si l'email est parti."""
+    now = datetime.now(timezone.utc)
+    state = load_state(state_file, {"notified": []})
+    had_memory = "anomalies" in state
+    seen = {key: when for key, when in state.get("anomalies", {}).items()
+            if now - datetime.fromisoformat(when) < ANOMALY_FORGET_AFTER}
+    fresh = [i for i in issues if _anomaly_identity(i) not in seen]
+    sent = bool(fresh) and send_email(fresh)
+    if issues and not fresh:
+        log.info("%d anomalie(s) déjà signalée(s) : pas de nouvel email.", len(issues))
+    for issue in issues:
+        key = _anomaly_identity(issue)
+        if sent or key in seen:
+            seen[key] = now.isoformat()
+    if seen or had_memory:
+        state["anomalies"] = seen
         save_state(state_file, state)
 
 
