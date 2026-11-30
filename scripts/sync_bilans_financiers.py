@@ -35,7 +35,8 @@ import requests
 from gspread.utils import rowcol_to_a1
 
 from scripts.bilans_methodo import parse_methodo
-from scripts.site_drift import clear_failures, new_keys, new_values, notify_novelties, report_failure
+from scripts.site_drift import (clear_failures, new_keys, new_values, notify_novelties, report_anomalies,
+                                report_failure)
 from shared.google_sheet import _call_with_retry, get_worksheet_by_name
 from shared.notifier import send_bilans_sync_issues_email, send_new_bilans_email
 
@@ -531,7 +532,8 @@ def run() -> None:
         log.exception("Échec de la synchronisation des bilans.")
         if not DRY_RUN:
             error = traceback.format_exc()
-            report_failure(DRIFT_STATE_FILE, exc, lambda: send_bilans_sync_issues_email([], error=error))
+            if report_failure(DRIFT_STATE_FILE, exc, lambda: send_bilans_sync_issues_email([], error=error)):
+                return
         raise
     if not DRY_RUN:
         clear_failures(DRIFT_STATE_FILE)
@@ -563,8 +565,7 @@ def _run() -> None:
     for issue in issues + novelties:
         log.warning(issue)
     if not DRY_RUN:
-        if issues:
-            send_bilans_sync_issues_email(issues)
+        report_anomalies(DRIFT_STATE_FILE, issues, send_bilans_sync_issues_email)
         notify_novelties("Bilans", novelties, DRIFT_STATE_FILE)
 
     counts = {k: kinds.count(k) for k in ("platform", "company", "bilan")}
