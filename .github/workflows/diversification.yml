@@ -49,11 +49,11 @@ on:
         type: boolean
         required: false
         default: true
-      # run_peerberry:
-      #   description: "PeerBerry"
-      #   type: boolean
-      #   required: false
-      #   default: true
+      run_peerberry:
+        description: "PeerBerry"
+        type: boolean
+        required: false
+        default: true
       # run_goandgrow:
       #   description: "Go & Grow"
       #   type: boolean
