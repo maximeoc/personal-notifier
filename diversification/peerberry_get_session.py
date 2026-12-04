@@ -63,6 +63,10 @@ BROWSER_CANDIDATES = [
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
 ]
 PROFILE_DIR = os.path.join(os.path.expanduser("~"), ".peerberry_get_session_chrome_profile")
+# `--fresh`: brand-new browser profile = an unknown device, like a CI runner,
+# to observe the full login flow (every step's API call) from scratch.
+if "--fresh" in sys.argv:
+    PROFILE_DIR += "_fresh"
 JWT_RE = re.compile(r"^eyJ[\w-]+\.[\w-]+\.[\w-]+$")
 TOKEN_WAIT_SECONDS = 12
 SEED_FILE = "peerberry_seed_state.json"
@@ -90,6 +94,20 @@ def _debug_port_open() -> bool:
         return requests.get(f"http://localhost:{DEBUG_PORT}/json/version", timeout=1).ok
     except requests.RequestException:
         return False
+
+
+def _on_request(request) -> None:
+    """Logs which PeerBerry API calls the login flow makes: URL path and the
+    NAMES of the JSON fields sent (never their values)."""
+    if "api.peerberry.com" not in request.url or request.method != "POST":
+        return
+    path = request.url.split("api.peerberry.com", 1)[1].split("?")[0]
+    try:
+        body = request.post_data_json
+    except Exception:
+        body = None
+    fields = sorted(body) if isinstance(body, dict) else "n/a"
+    log.info("PeerBerry API request POST %s, sent fields: %s", path, fields)
 
 
 def _on_response(response) -> None:
@@ -320,6 +338,7 @@ def main() -> None:
         browser = p.chromium.connect_over_cdp(f"http://localhost:{DEBUG_PORT}")
         context = browser.contexts[0]
         page = context.pages[0] if context.pages else context.new_page()
+        context.on("request", _on_request)
         context.on("response", _on_response)
 
         token = _wait_for_token(context, 3)
