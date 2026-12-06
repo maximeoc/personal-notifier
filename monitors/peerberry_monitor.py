@@ -53,11 +53,20 @@ Optional:
     PEERBERRY_TOTP_SECRET                  -> base32 secret used to set up
                                                Google Authenticator, needed
                                                if 2FA is enabled on the account
+    PEERBERRY_SEED_SESSION                 -> base64 session produced by
+                                               scripts/peerberry_seed_session.py
+                                               after a manual browser login
+                                               (incl. the e-mailed confirmation
+                                               code PeerBerry requires from an
+                                               unknown IP, which a runner can't
+                                               answer). Tried before a real login.
     CRON_JOB_API_KEY, PEERBERRY_CRON_JOB_ID -> cron-job.org schedule speed-up/
                                                 slow-down (see cron_schedule.py);
                                                 skipped silently if unset
 """
 
+import base64
+import json
 import os
 import sys
 import logging
@@ -110,14 +119,55 @@ _HEADERS = {
 }
 
 
+def _login_from_seed(session: requests.Session) -> str | None:
+    """Use the token from PEERBERRY_SEED_SESSION (see scripts/peerberry_seed_session.py)
+    if set and still accepted by the API. Returns None (never raises) otherwise,
+    so login() falls back to a real login."""
+    raw = (os.environ.get("PEERBERRY_SEED_SESSION") or "").strip()
+    if not raw:
+        return None
+    try:
+        if raw.startswith("eyJ"):
+            seed = {"access_token": raw}
+        else:
+            seed = json.loads(base64.b64decode(raw))
+        token = seed["access_token"]
+    except Exception:
+        log.warning("PEERBERRY_SEED_SESSION is set but unreadable - ignoring it.")
+        return None
+
+    for cookie in seed.get("cookies") or []:
+        session.cookies.set(cookie["name"], cookie["value"], domain=cookie.get("domain") or "", path=cookie.get("path") or "/")
+    session.headers["Authorization"] = f"Bearer {token}"
+    try:
+        r = session.get(OVERVIEW_API_URL, headers=_HEADERS, timeout=20)
+    except requests.RequestException as exc:
+        log.warning("Seed session check failed (%s) - falling back to a real login.", exc)
+        session.headers.pop("Authorization", None)
+        return None
+    if r.status_code == 200:
+        log.info("Logged in using the seeded session (PEERBERRY_SEED_SESSION).")
+        return token
+    log.warning("Seeded PeerBerry session rejected (status=%s, likely expired) - falling back to a real login.", r.status_code)
+    session.headers.pop("Authorization", None)
+    return None
+
+
 def login(session: requests.Session) -> str:
     """Log into PeerBerry via pure HTTP (email/password + TOTP 2FA if
     enabled) and return the `access_token` JWT, used as an `Authorization:
     Bearer <token>` header on every subsequent authenticated call.
 
+    A still-valid PEERBERRY_SEED_SESSION is used first (it already went through
+    the e-mailed confirmation code that a CI runner cannot answer).
+
     See the module docstring for the full auth flow, verified 2026-07-18 via
     a real browser network capture.
     """
+    seeded_token = _login_from_seed(session)
+    if seeded_token:
+        return seeded_token
+
     if not PEERBERRY_EMAIL or not PEERBERRY_PASSWORD:
         raise RuntimeError("PEERBERRY_EMAIL/PEERBERRY_PASSWORD environment variables are required.")
 
@@ -165,7 +215,18 @@ def login(session: requests.Session) -> str:
 
     access_token = data.get("access_token")
     if not access_token:
-        raise RuntimeError("PeerBerry login succeeded but no access_token was returned.")
+        # Log the response shape (keys + short non-secret values only) to
+        # identify an unexpected extra step, e.g. an e-mailed confirmation code.
+        shape = {
+            k: (v if isinstance(v, (bool, int, type(None))) or (isinstance(v, str) and len(v) <= 40 and "token" not in k.lower()) else f"<{type(v).__name__}>")
+            for k, v in data.items()
+        }
+        log.error("Login response without access_token: status=%s shape=%s", r.status_code, shape)
+        raise RuntimeError(
+            f"PeerBerry login succeeded but no access_token was returned (response keys: {sorted(data)}). "
+            "Likely an e-mailed confirmation code is required: run scripts/peerberry_seed_session.py locally "
+            "and update the PEERBERRY_SEED_SESSION secret."
+        )
     session.headers["Authorization"] = f"Bearer {access_token}"
     log.info("Logged in successfully.")
     return access_token

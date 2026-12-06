@@ -75,6 +75,7 @@ jobs:
           PEERBERRY_EMAIL: ${{ secrets.PEERBERRY_EMAIL }}
           PEERBERRY_PASSWORD: ${{ secrets.PEERBERRY_PASSWORD }}
           PEERBERRY_TOTP_SECRET: ${{ secrets.PEERBERRY_TOTP_SECRET }}
+          PEERBERRY_SEED_SESSION: ${{ secrets.PEERBERRY_SEED_SESSION }}
           DURATION_SECONDS: ${{ github.event.inputs.duration }}
           POLL_INTERVAL_SECONDS: ${{ github.event.inputs.poll_interval_seconds }}
           MIN_INVESTMENT_AMOUNT: ${{ github.event.inputs.min_investment_amount }}

@@ -20,6 +20,8 @@ afranga_diversification_storage_state.json
 bricks_diversification_storage_state.json
 
 Appsscripts/
+Appscripts_Ugo/
+Appsscripts_backup/
 
 # Catch-all: any current/future *_storage_state.json / *_state.json file
 # (session cookies / seen-loan-ID state) should never be committed.
