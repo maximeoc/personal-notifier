@@ -48,6 +48,7 @@ jobs:
           PEERBERRY_EMAIL: ${{ secrets.PEERBERRY_EMAIL }}
           PEERBERRY_PASSWORD: ${{ secrets.PEERBERRY_PASSWORD }}
           PEERBERRY_TOTP_SECRET: ${{ secrets.PEERBERRY_TOTP_SECRET }}
+          PEERBERRY_SEED_SESSION: ${{ secrets.PEERBERRY_SEED_SESSION }}
           CRON_JOB_API_KEY: ${{ secrets.CRON_JOB_API_KEY }}
           PEERBERRY_CRON_JOB_ID: ${{ secrets.PEERBERRY_CRON_JOB_ID }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
