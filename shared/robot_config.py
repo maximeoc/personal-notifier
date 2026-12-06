@@ -12,8 +12,10 @@ suivante) :
 - Taux min / Taux max : bornes du taux d'intérêt des prêts acceptés
   (vide = pas de borne).
 - Pourcentage max du solde par pays : sur la ligne de la plateforme,
-  plafond par pays en % du solde total (investi + non investi).
-- Pourcentage max du solde par loan : plafond par loan en % du même solde.
+  plafond par pays en % du solde total (investi + non investi), ou en montant
+  fixe si la cellule contient un € (ex. "1000 €").
+- Pourcentage max du solde par loan : plafond par loan, même syntaxe (% du même
+  solde, ou montant fixe en €).
 - Montant min / max par investissement : bornes d'un investissement dans
   un prêt.
 - Répartition équivalente entre les prêts si possible : "x" = le budget
@@ -23,7 +25,8 @@ suivante) :
   Si aucun loan de la plateforme n'est actif (primaire ou secondaire), le
   robot s'arrête dès le début du run, avant le jitter.
 - Durée restante min / max : durée restante du prêt, en mois (Income Marketplace :
-  mois avant la date de rachat, comme le filtre "Remaining Term" du site).
+  mois avant l'échéance réelle du prêt, sans compter la période de rachat
+  anticipé, sauf si l'option "Early buyback" du loan est cochée).
 - décote / prime min / max : en % du principal, négatif = décote, positif = prime.
 - Temps planification solde insuffisant / suffisant (colonnes facultatives,
   lues sur la LIGNE DE LA PLATEFORME uniquement) : intervalle entre deux
@@ -48,6 +51,10 @@ suivante) :
   lue sur la ligne de chaque loan) : "x" = le robot accepte les prêts dont
   l'échéancier est prolongeable ; vide = il les ignore (option "Exclude
   extendable loans" du site). Colonne absente = ces prêts sont acceptés.
+- Early buyback (colonne facultative, propre à Income Marketplace, lue sur la
+  ligne de chaque loan) : "x" = la durée restante min / max se compte jusqu'à
+  la date de rachat anticipé du prêt (comme le filtre "Remaining Term" du
+  site) ; vide = jusqu'à l'échéance réelle. Colonne absente = échéance réelle.
 """
 
 import logging
@@ -97,6 +104,7 @@ _OPTIONAL_COLUMN_PREFIXES = {
     "max_premium": "decote / prime max",
     "keep_uninvested": "garder non investi",
     "include_extendable": "inclure prets extensibles",
+    "early_buyback": "early buyback",
 }
 
 
@@ -155,6 +163,34 @@ def _parse_number(raw):
         return None
 
 
+def _parse_cap(raw) -> tuple:
+    """Plafond saisi en % du solde ou en montant fixe : '20%' / '20' -> (20.0, False),
+    '1 000,00 €' / '1000 EUR' -> (1000.0, True) ; vide/invalide -> (None, False).
+    Un montant se reconnaît à son symbole € (ou 'eur') ; sans unité, c'est un %."""
+    text = str(raw or "").strip()
+    is_amount = "€" in text or "eur" in text.casefold()
+    cleaned = re.sub(r"[\s\u202f\u00a0€%]|eur", "", text, flags=re.IGNORECASE)
+    if "," in cleaned and "." in cleaned:
+        decimal = "," if cleaned.rfind(",") > cleaned.rfind(".") else "."
+        cleaned = cleaned.replace("." if decimal == "," else ",", "")
+        cleaned = cleaned.replace(decimal, ".")
+    else:
+        cleaned = cleaned.replace(",", ".")
+    try:
+        return float(cleaned), is_amount
+    except ValueError:
+        return None, False
+
+
+def format_cap(pct, amount) -> str | None:
+    """'20%' (part du solde) ou '1000 €' (montant fixe), None si aucun plafond."""
+    if amount is not None:
+        return f"{amount:g} €"
+    if pct is not None:
+        return f"{pct:g}%"
+    return None
+
+
 @dataclass
 class LoanConfig:
     name: str
@@ -172,6 +208,15 @@ class LoanConfig:
     min_premium: float | None = None
     max_premium: float | None = None
     include_extendable: bool = True
+    early_buyback: bool = False
+    max_loan_amount: float | None = None
+
+    @property
+    def has_cap(self) -> bool:
+        return self.max_loan_pct is not None or self.max_loan_amount is not None
+
+    def cap_label(self) -> str | None:
+        return format_cap(self.max_loan_pct, self.max_loan_amount)
 
     def secondary_rejection_reason(self, rate, premium, months) -> str | None:
         """None si un prêt du marché secondaire (taux, prime en % -
@@ -217,6 +262,10 @@ class PlatformConfig:
     startup_wait_min_minutes: int | None = None
     startup_wait_max_minutes: int | None = None
     keep_uninvested: float = 0.0
+    country_max_amount: float | None = None
+
+    def country_cap_label(self) -> str | None:
+        return format_cap(self.country_max_pct, self.country_max_amount)
 
     def investable_balance(self, balance: float) -> float:
         """Part du solde disponible que le robot peut investir : le solde moins
@@ -328,9 +377,11 @@ def get_platform_config(platform: str) -> PlatformConfig:
     if platform_idx is None:
         raise RuntimeError(f"Plateforme '{platform}' introuvable dans l'onglet '{CONFIG_SHEET_NAME}'.")
 
+    country_pct, country_is_amount = _parse_cap(cell(grid[platform_idx], "country_pct"))
     config = PlatformConfig(
         platform=platform,
-        country_max_pct=_parse_number(cell(grid[platform_idx], "country_pct")),
+        country_max_pct=None if country_is_amount else country_pct,
+        country_max_amount=country_pct if country_is_amount else None,
     )
     for key, attr in (
         ("schedule_insufficient", "schedule_insufficient_minutes"),
@@ -359,13 +410,15 @@ def get_platform_config(platform: str) -> PlatformConfig:
             continue
         if _norm(name) in _BLOCK_BOUNDARY_NAMES:
             break
+        loan_cap, loan_cap_is_amount = _parse_cap(cell(row, "loan_pct"))
         config.loans[name] = LoanConfig(
             name=name,
             country=cell(row, "country") or None,
             active=cell(row, "active").lower() == "x",
             min_rate=_parse_number(cell(row, "min_rate")),
             max_rate=_parse_number(cell(row, "max_rate")),
-            max_loan_pct=_parse_number(cell(row, "loan_pct")),
+            max_loan_pct=None if loan_cap_is_amount else loan_cap,
+            max_loan_amount=loan_cap if loan_cap_is_amount else None,
             min_amount=_parse_number(cell(row, "min_amount")),
             max_amount=_parse_number(cell(row, "max_amount")),
             equal_split=cell(row, "equal_split").lower() == "x",
@@ -377,11 +430,12 @@ def get_platform_config(platform: str) -> PlatformConfig:
             include_extendable=(
                 "include_extendable" not in columns or cell(row, "include_extendable").lower() == "x"
             ),
+                            early_buyback=cell(row, "early_buyback").lower() == "x",
         )
 
     log.info(
-        "Config robot %s : %d loan(s) dont %d actif(s) et %d actif(s) marché secondaire, plafond par pays=%s%%.",
-        platform, len(config.loans), len(config.active_names()), len(config.secondary_names()), config.country_max_pct,
+        "Config robot %s : %d loan(s) dont %d actif(s) et %d actif(s) marché secondaire, plafond par pays=%s.",
+        platform, len(config.loans), len(config.active_names()), len(config.secondary_names()), config.country_cap_label(),
     )
     return config
 
@@ -449,7 +503,7 @@ def resolve_schedule_minutes(platform: str, sufficient: bool, config: "PlatformC
 
 class CapTracker:
     """Plafonds par pays / par loan, en % du budget total (investi + non
-    investi). `country_invested`/`loan_invested` sont conservés par
+    investi) ou en montant fixe (€). `country_invested`/`loan_invested` sont conservés par
     référence et mis à jour par l'appelant (add() ou resynchronisation)."""
 
     def __init__(self, config: PlatformConfig, total_budget: float, country_invested: dict,
@@ -464,13 +518,19 @@ class CapTracker:
         return self.loan_countries.get(loan_name)
 
     def country_cap_amount(self) -> float | None:
+        if self.config.country_max_amount is not None:
+            return self.config.country_max_amount
         if self.config.country_max_pct is None or self.total_budget <= 0:
             return None
         return self.config.country_max_pct / 100.0 * self.total_budget
 
     def loan_cap_amount(self, loan_name: str) -> float | None:
         loan = self.config.loans.get(loan_name)
-        if loan is None or loan.max_loan_pct is None or self.total_budget <= 0:
+        if loan is None:
+            return None
+        if loan.max_loan_amount is not None:
+            return loan.max_loan_amount
+        if loan.max_loan_pct is None or self.total_budget <= 0:
             return None
         return loan.max_loan_pct / 100.0 * self.total_budget
 
@@ -555,17 +615,19 @@ class CapTracker:
         }
 
     def loan_cap_status(self) -> dict:
-        """{loan: {"invested", "max_percentage", "threshold_amount", "blocked"}}
-        pour les loans ayant un plafond configuré."""
+        """{loan: {"invested", "max_percentage", "max_label", "threshold_amount", "blocked"}}
+        pour les loans ayant un plafond configuré (`max_percentage` est None
+        pour un plafond en montant fixe ; `max_label` vaut '20%' ou '1000 €')."""
         return {
             name: {
                 "invested": self.loan_invested.get(name, 0.0),
                 "max_percentage": loan.max_loan_pct,
+                "max_label": loan.cap_label(),
                 "threshold_amount": self.loan_cap_amount(name),
                 "blocked": self.loan_room(name) <= 0,
             }
             for name, loan in self.config.loans.items()
-            if loan.max_loan_pct is not None and loan.active
+            if loan.has_cap and loan.active
         }
 
 
@@ -585,14 +647,33 @@ def _split_equally(budget: float, items: list) -> dict:
     """items: [(id, cap, min_amount)] dans l'ordre du listing. Parts égales ;
     un prêt dont le plafond est inférieur à la part est plafonné et l'excédent
     redistribué ; si une part est sous le minimum d'un prêt, le dernier prêt
-    de la liste est abandonné."""
+    de la liste est abandonné.
+
+    Si cette répartition laisse une partie du budget inutilisée (les prêts
+    gardés ont un plafond trop bas), on réessaie en abandonnant plutôt le prêt
+    au plus petit plafond, et on garde le résultat qui place le plus : le
+    résultat reste identique dès que le premier place déjà tout le budget."""
+    shares = _split_equally_dropping(budget, items, drop_smallest=False)
+    if sum(shares.values()) >= budget - 0.005:
+        return shares
+    alternative = _split_equally_dropping(budget, items, drop_smallest=True)
+    if sum(alternative.values()) > sum(shares.values()) + 0.005:
+        return alternative
+    return shares
+
+
+def _split_equally_dropping(budget: float, items: list, drop_smallest: bool) -> dict:
     active = [item for item in items if item[1] > 0 and item[1] >= item[2]]
     shares = {}
     remaining = budget
     while active and remaining > 0:
         equal = remaining / len(active)
         if any(min_amount > equal + 1e-9 for _id, _cap, min_amount in active):
-            active = active[:-1]
+            if drop_smallest:
+                smallest = min(range(len(active)), key=lambda i: (active[i][1], -i))
+                active = active[:smallest] + active[smallest + 1:]
+            else:
+                active = active[:-1]
             continue
         capped = [item for item in active if item[1] <= equal]
         if capped:
@@ -687,7 +768,8 @@ def _level_budget(loans: list, budget: float, country_room) -> dict:
     return {name: round(amount, 2) for name, amount in amounts.items() if amount > 0}
 
 
-def plan_allocations(candidates: list, tracker: CapTracker, budget: float, default_min_amount: float) -> dict:
+def plan_allocations(candidates: list, tracker: CapTracker, budget: float, default_min_amount: float,
+                     min_remaining: float = 0.0) -> dict:
     """Répartit `budget` entre les prêts candidats (dans l'ordre du listing)
     et retourne {id: montant}.
 
@@ -706,8 +788,14 @@ def plan_allocations(candidates: list, tracker: CapTracker, budget: float, defau
     égales si "répartition équivalente", sinon séquentiellement). Les loans
     sans plafond sont servis après avec le solde restant : "répartition
     équivalente" d'abord à parts égales, puis les autres séquentiellement
-    (le premier prêt prend le maximum possible, puis le suivant, etc.)."""
+    (le premier prêt prend le maximum possible, puis le suivant, etc.).
+
+    `min_remaining` > 0 (ex. Swaper) : la plateforme refuse un achat qui laisse
+    sur le prêt un reliquat non nul inférieur à ce montant. Un achat qui le
+    ferait est porté à tout le prêt si budget, plafonds et montant max le
+    permettent, sinon réduit pour laisser `min_remaining`, sinon abandonné."""
     config = tracker.config
+    available_by_id = {candidate.id: candidate.available for candidate in candidates}
     equal_items, greedy_items = [], []
     capped_items: dict = {}
     for candidate in candidates:
@@ -741,6 +829,15 @@ def plan_allocations(candidates: list, tracker: CapTracker, budget: float, defau
             tracker.country_room(country, spent_country.get(country, 0.0)),
         )
         amount = _floor2(amount)
+        available = available_by_id[loan_id]
+        if min_remaining > 0 and amount > 0 and 0 < available - amount < min_remaining - 1e-9:
+            max_amount = config.loans[loan_name].max_amount or inf
+            ceiling = min(
+                remaining, max_amount,
+                tracker.loan_room(loan_name, spent_loan.get(loan_name, 0.0)),
+                tracker.country_room(country, spent_country.get(country, 0.0)),
+            )
+            amount = _floor2(available) if available <= ceiling + 1e-9 else _floor2(available - min_remaining)
         if amount <= 0 or amount < min_amount:
             return
         plan[loan_id] = amount

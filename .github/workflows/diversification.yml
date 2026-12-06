@@ -321,6 +321,12 @@ jobs:
           IUVO_PASSWORD: ${{ secrets.IUVO_PASSWORD }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: bash scripts/run_diversification_for_month_range.sh diversification.iuvo_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
@@ -385,6 +391,12 @@ jobs:
           AFRANGA_TOTP_SECRET: ${{ secrets.AFRANGA_TOTP_SECRET }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: bash scripts/run_diversification_for_month_range.sh diversification.afranga_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
@@ -514,6 +526,12 @@ jobs:
           LENDERMARKET_TOTP_SECRET: ${{ secrets.LENDERMARKET_TOTP_SECRET }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: bash scripts/run_diversification_for_month_range.sh diversification.lendermarket_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
@@ -579,6 +597,12 @@ jobs:
           LOANCH_TOTP_SECRET: ${{ secrets.LOANCH_TOTP_SECRET }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: bash scripts/run_diversification_for_month_range.sh diversification.loanch_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
@@ -642,6 +666,12 @@ jobs:
           MONEFIT_PASSWORD: ${{ secrets.MONEFIT_PASSWORD }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: bash scripts/run_diversification_for_month_range.sh diversification.monefit_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
@@ -705,6 +735,12 @@ jobs:
           PEERBERRY_TOTP_SECRET: ${{ secrets.PEERBERRY_TOTP_SECRET }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: bash scripts/run_diversification_for_month_range.sh diversification.peerberry_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
@@ -766,6 +802,12 @@ jobs:
           GOANDGROW_PASSWORD: ${{ secrets.GOANDGROW_PASSWORD }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: bash scripts/run_diversification_for_month_range.sh diversification.goandgrow_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
 
       - name: Save persisted state (session cookies) for the next run
@@ -824,6 +866,12 @@ jobs:
           BRICKS_PASSWORD: ${{ secrets.BRICKS_PASSWORD }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: bash scripts/run_diversification_for_month_range.sh diversification.bricks_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
 
       - name: Save persisted state (session cookies) for the next run
@@ -884,6 +932,12 @@ jobs:
           NECTARO_TOTP_SECRET: ${{ secrets.NECTARO_TOTP_SECRET }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: bash scripts/run_diversification_for_month_range.sh diversification.nectaro_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
@@ -945,6 +999,12 @@ jobs:
           DEBITUM_TOTP_SECRET: ${{ secrets.DEBITUM_TOTP_SECRET }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: bash scripts/run_diversification_for_month_range.sh diversification.debitum_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run
@@ -1029,6 +1089,12 @@ jobs:
           INCOME_MARKETPLACE_TOTP_SECRET: ${{ secrets.INCOME_MARKETPLACE_TOTP_SECRET }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: bash scripts/run_diversification_for_month_range.sh diversification.income_marketplace_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
 
       - name: Save persisted state (session + XIRR cashflow cache) for the next run

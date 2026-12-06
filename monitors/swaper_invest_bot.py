@@ -250,7 +250,7 @@ import pyotp
 from dotenv import load_dotenv
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
-from shared.notifier import send_swaper_investment_summary_email, send_swaper_login_failure_email
+from shared.notifier import send_swaper_investment_summary_email
 from shared.state import load_state, save_state
 from shared.cron_schedule import ensure_schedule_interval, apply_startup_jitter
 from shared.google_sheet import get_geo_platform_snapshot
@@ -335,14 +335,7 @@ class SwaperInvalidCredentials(RuntimeError):
     """Swaper answered the login POST with
     EXCEPTION_THE_USERNAME_OR_PASSWORD_IS_INCORRECT (real GitHub Actions
     failures, 2026-11-24). login() retries it only once (see
-    LOGIN_CREDENTIALS_ATTEMPTS) to limit the risk of locking the account.
-    `diagnostics`/`screenshot` describe the page at the moment of the
-    refusal (see _capture_login_failure)."""
-
-    def __init__(self, message: str, diagnostics: str = "", screenshot: bytes | None = None):
-        super().__init__(message)
-        self.diagnostics = diagnostics
-        self.screenshot = screenshot
+    LOGIN_CREDENTIALS_ATTEMPTS) to limit the risk of locking the account."""
 
 
 class SwaperMaintenanceMode(RuntimeError):
@@ -495,52 +488,6 @@ def _type_with_retry(page, selector: str, text: str, attempts: int = 3) -> None:
     raise last_exc
 
 
-def _capture_login_failure(page, response_body: str) -> tuple:
-    """Best-effort snapshot of what the browser shows right after Swaper
-    refused the login: (diagnostics text, PNG screenshot or None). Each part
-    is independent so one failing never hides the others. The password field
-    is masked on the page, so the screenshot never shows it."""
-    try:
-        page_text = " ".join(page.locator("body").inner_text(timeout=2000).split())[:1500]
-    except Exception:
-        page_text = "<unavailable>"
-    try:
-        user_agent = page.evaluate("() => navigator.userAgent")
-    except Exception:
-        user_agent = "<unavailable>"
-    try:
-        recaptcha_frames = [frame.url[:120] for frame in page.frames if "recaptcha" in frame.url]
-    except Exception:
-        recaptcha_frames = ["<unavailable>"]
-    try:
-        # Runner egress IP, to compare refused vs accepted runners.
-        import requests
-        egress_ip = requests.get("https://api.ipify.org", timeout=5).text.strip()
-    except Exception:
-        egress_ip = "<unavailable>"
-    try:
-        screenshot = page.screenshot(type="png", timeout=5000)
-    except Exception:
-        screenshot = None
-
-    run_url = ""
-    if os.environ.get("GITHUB_RUN_ID"):
-        run_url = (
-            f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/"
-            f"{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
-        )
-    diagnostics = "\n".join([
-        f"Response body: {response_body}",
-        f"URL: {page.url}",
-        f"Egress IP: {egress_ip}",
-        f"User-Agent: {user_agent}",
-        f"reCAPTCHA frames ({len(recaptcha_frames)}): {recaptcha_frames}",
-        f"Page text: {page_text}",
-        f"Run: {run_url or '<local>'}",
-    ])
-    return diagnostics, screenshot
-
-
 def login(page) -> None:
     """Log in to Swaper, retrying the whole attempt (with cookies cleared)
     when the page silently stays on /login: real GitHub Actions failures,
@@ -559,17 +506,13 @@ def login(page) -> None:
                 raise
             log.warning("Login attempt %d/%d failed, retrying from a clean session.", timeouts, LOGIN_ATTEMPTS)
             pause = (5.0, 10.0)
-        except SwaperInvalidCredentials as exc:
+        except SwaperInvalidCredentials:
             # Swaper also returns this for the same, known-good credentials
             # when its reCAPTCHA scores a GitHub runner badly (real runs,
             # 2026-11-28: same secrets failed, then passed minutes later), so
             # retry once after a longer pause instead of failing immediately.
             rejections += 1
             if rejections >= LOGIN_CREDENTIALS_ATTEMPTS:
-                send_swaper_login_failure_email(
-                    f"{exc}\n\n{exc.diagnostics}\n\nAttempts: {rejections}/{LOGIN_CREDENTIALS_ATTEMPTS}",
-                    exc.screenshot,
-                )
                 raise
             log.warning(
                 "Swaper rejected the credentials (attempt %d/%d), retrying once from a clean session.",
@@ -669,11 +612,9 @@ def _login_attempt(page) -> None:
 
         page.wait_for_timeout(3000)
         if credentials_rejected:
-            diagnostics, screenshot = _capture_login_failure(page, credentials_rejected[-1])
             raise SwaperInvalidCredentials(
                 "Swaper rejected the credentials (EXCEPTION_THE_USERNAME_OR_PASSWORD_IS_INCORRECT) - "
-                "update the SWAPER_EMAIL/SWAPER_PASSWORD secrets.",
-                diagnostics, screenshot,
+                "update the SWAPER_EMAIL/SWAPER_PASSWORD secrets."
             )
 
         handle_two_factor(page)
@@ -1259,8 +1200,7 @@ def run(headless: bool = True) -> None:
     captured_api_calls = []
     investment_attempts = []
     min_interest_rate = 0
-    country_threshold_percentage = None
-    country_status = {}
+    country_cap_label = None
     country_blocked_originators = []
     originator_cap_status = {}
     originator_cap_blocked = []
@@ -1360,7 +1300,7 @@ def run(headless: bool = True) -> None:
                 # checked against its own originator's min/max rate when the
                 # investment plan is computed.
                 min_interest_rate = (config.lowest_min_rate() or 0) if config else 0
-                country_threshold_percentage = config.country_max_pct if config else None
+                country_cap_label = config.country_cap_label() if config else None
 
                 geo_snapshot = None
                 if config:
@@ -1387,9 +1327,9 @@ def run(headless: bool = True) -> None:
                 )
                 if tracker:
                     log.info(
-                        "Caps (%% of total budget %.2f EUR): country=%s%%, originators=%s ; already invested per country: %s",
-                        tracker.total_budget, country_threshold_percentage,
-                        {n: l.max_loan_pct for n, l in config.loans.items() if l.active and l.max_loan_pct is not None},
+                        "Caps (%% of total budget %.2f EUR, or fixed amount): country=%s, originators=%s ; already invested per country: %s",
+                        tracker.total_budget, country_cap_label,
+                        {n: l.cap_label() for n, l in config.loans.items() if l.active and l.has_cap},
                         tracker.country_invested,
                     )
 
@@ -1498,8 +1438,8 @@ def run(headless: bool = True) -> None:
                                 country = tracker.country_of(name)
                                 if tracker.country_room(country) <= 0:
                                     log.info(
-                                        "Originator %r (country %r) is blocked this run: already at/above the %s%% country cap.",
-                                        name, country, country_threshold_percentage,
+                                        "Originator %r (country %r) is blocked this run: already at/above the %s country cap.",
+                                        name, country, country_cap_label,
                                     )
                                     if name not in country_blocked_originators:
                                         country_blocked_originators.append(name)
@@ -1545,8 +1485,14 @@ def run(headless: bool = True) -> None:
                                     loan_id = loan.get("id")
                                     if loan_id is None:
                                         continue
+                                    # "amount" is the whole loan (e.g. 1000 EUR); the part
+                                    # actually still buyable is "totalSellSharesAmount" -
+                                    # Swaper silently truncates a bigger buy to it.
+                                    shares_for_sale = loan.get("totalSellSharesAmount")
                                     try:
-                                        available = float(loan.get("amount") or 0)
+                                        available = float(
+                                            shares_for_sale if shares_for_sale is not None else loan.get("amount") or 0
+                                        )
                                     except (TypeError, ValueError):
                                         available = 0.0
                                     try:
@@ -1558,7 +1504,10 @@ def run(headless: bool = True) -> None:
                             # One allocation across ALL candidate loans: per-originator
                             # rate bounds, min/max amount, caps and the "Répartition
                             # équivalente" flag (see shared/robot_config.py).
-                            plan = plan_allocations(candidates, tracker, budget_now, MIN_INVESTMENT_AMOUNT)
+                            plan = plan_allocations(
+                                candidates, tracker, budget_now, MIN_INVESTMENT_AMOUNT,
+                                min_remaining=MIN_INVESTMENT_AMOUNT,
+                            )
                             log.info("Investment plan (loan id -> EUR): %s", plan)
                             shares_by_name = {}
                             for candidate in candidates:

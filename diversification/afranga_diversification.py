@@ -42,6 +42,10 @@ fetch_current_month_statement_totals() below, same idea as
 swaper_diversification.fetch_current_month_interest_received() /
 loanch_diversification.fetch_current_month_statement_totals().
 
+(Update 2026-12-03: the overview page was redesigned - the balance is now the
+`<span class="db-number">` of the `data-role="db-card-uninvested"` card; the
+Livewire `walletUninvestedLiveWire` id below is kept only as a fallback.)
+
 Also fetches the account's uninvested wallet balance ("non investi" row
 added 2026-08-10 under Afranga's block in "Répartition géographique") -
 found live 2026-08-10 on the /profile/overview page (the same page
@@ -132,6 +136,7 @@ Optional:
 
 import os
 import re
+import html
 import sys
 import logging
 import time
@@ -152,6 +157,9 @@ from shared.google_sheet import (
     fill_geographic_repartition_amounts,
     fill_geographic_repartition_uninvested_amount,
     fill_remaining_duration_amounts,
+    country_name_key,
+    french_country_name,
+    with_countries,
 )
 from shared.rate_sheet import fill_rate_amounts
 from shared.html_forms import extract_hidden_inputs
@@ -447,14 +455,46 @@ def fetch_uninvested_balance(session: requests.Session) -> float:
     r = session.get(PROFILE_OVERVIEW_URL, headers=_HEADERS, timeout=20)
     r.raise_for_status()
 
-    match = re.search(r'id="walletUninvestedLiveWire"[^>]*>\s*€\s*([\d\s.,]+?)\s*<', r.text)
+    # Redesigned overview (verified live 2026-12-03): an "Uninvested funds" KPI card
+    # (data-role="db-card-uninvested") holding `<span class="db-number">€ 0.00</span>`.
+    match = re.search(
+        r'data-role="db-card-uninvested".*?class="db-number"[^>]*>\s*€\s*([\d\s\xa0.,]+?)\s*<',
+        r.text,
+        re.DOTALL,
+    ) or re.search(r'id="walletUninvestedLiveWire"[^>]*>\s*€\s*([\d\s\xa0.,]+?)\s*<', r.text)
     if not match:
-        raise RuntimeError("Could not find the uninvested wallet balance ('walletUninvestedLiveWire') on the profile overview page.")
+        raise RuntimeError("Could not find the uninvested wallet balance ('db-card-uninvested') on the profile overview page.")
     return _parse_amount(match.group(1))
 
 
 def _clean_originator_name(name: str) -> str:
     return re.sub(r"\s*logo$", "", name or "Unknown", flags=re.IGNORECASE).strip()
+
+
+ORIGINATORS_PAGE_URL = "https://go.afranga.com/loan-originators?lang=en"
+ORIGINATOR_COUNTRY_RE = re.compile(
+    r'alt="([^"]+?) logo"[^>]*>\s*</div><div class="mp-td mp-td-muted is--col-country">([^<]+)<'
+)
+
+
+def fetch_originator_countries() -> dict:
+    """{country_name_key(originator): country (French name)} from Afranga's public "Loan originators" page (no login;
+    verified live 2026-12-01: the logo's alt text is "<originator> logo", followed by a "Country" cell, e.g.
+    Credirect -> Bulgaria). Best effort: {} on any error."""
+    try:
+        r = requests.get(ORIGINATORS_PAGE_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+        r.raise_for_status()
+    except Exception:
+        log.exception("Could not fetch Afranga's public originators page.")
+        return {}
+    countries = {}
+    for name, raw_country in ORIGINATOR_COUNTRY_RE.findall(r.text):
+        country = french_country_name(html.unescape(raw_country).strip())
+        if country:
+            countries[country_name_key(html.unescape(name))] = country
+        else:
+            log.warning("Unknown Afranga country %r for %s.", raw_country, name)
+    return countries
 
 
 def aggregate_remaining_durations(session: requests.Session, investments: list, today: date, rates=None) -> dict:
@@ -1776,7 +1816,7 @@ def run() -> None:
     ]
 
     if current_month:
-        fill_geographic_repartition_amounts(loan_originators, platform="Afranga")
+        fill_geographic_repartition_amounts(with_countries(loan_originators, fetch_originator_countries()), platform="Afranga")
         if uninvested_balance is not None:
             fill_geographic_repartition_uninvested_amount("Afranga", uninvested_balance)
 

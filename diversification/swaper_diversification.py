@@ -103,16 +103,20 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import requests
 from dotenv import load_dotenv
 
 from shared.duration_status_history import BUYBACK_WINDOW_DAYS
 from shared.google_sheet import (
     buyback_days_for,
+    country_name_key,
     fill_current_month_amounts,
     fill_current_month_bonus_breakdown,
     fill_geographic_repartition_amounts,
     fill_geographic_repartition_uninvested_amount,
     fill_remaining_duration_amounts,
+    french_country_name,
+    with_countries,
 )
 from shared.loan_durations import durations_from_json_items, record_platform_loan_durations
 from shared.rate_sheet import fill_rate_amounts
@@ -140,6 +144,16 @@ STATEMENT_PAGE_URL = "https://swaper.com/en/investments/account-statement"
 ACCOUNT_ENTRIES_API_URL = "https://swaper.com/rest/public/profile/account-entries"
 REFERRAL_BONUS_PAGE_URL = "https://swaper.com/en/bonuses/refer-friends"
 OPEN_INVESTMENTS_API_URL = "https://swaper.com/rest/public/profile/invests"
+CMS_URL = "https://swaper.com/rest/public/cms"
+# Name used in the loan-originators CMS page -> name of the originator in the account breakdown (the CMS
+# uses the legal name, the breakdown the display name).
+CMS_ORIGINATOR_ALIASES = {
+    "wandoo-pe": "Wandoo Peru",
+    "one-leasing": "One Leasing DOOEL Skopje",
+    "sw-finance": "SW Finance",
+}
+# Part of the multi-country Wandoo Finance Group, which the account breakdown reports as one originator.
+CMS_IGNORED_SLUGS = {"wandoo-pl"}
 OPEN_INVESTMENTS_PAGE_SIZE = 100
 # (loanStatus, loanStatusDetail) filters of the invests API whose union is
 # every open investment: a DELAYED (late) loan is NOT returned by
@@ -211,6 +225,45 @@ def _parse_amount(text: str):
         return float(cleaned)
     except ValueError:
         return None
+
+
+def fetch_originator_countries() -> dict:
+    """{country_name_key(originator): country (French name)} from Swaper's public CMS (the data of the "Loan
+    originators" page, no login; verified live 2026-12-01: each `loan-originators.<slug>` entry is
+    "legal name; website; founded; country; employees; ..."). An originator active in several countries
+    (Wandoo Finance Group: Latvia, Spain) is left out so that it is reported instead of getting a wrong country.
+    Best effort: {} on any error."""
+    try:
+        r = requests.get(
+            CMS_URL,
+            params={"language": "EN", "platform": "WEB", "types": "APP_TRANSLATION"},
+            # The API only answers 200 to this exact Accept header (406 with plain application/json) and the
+            # site answers 403 to a bare "Mozilla/5.0" user agent.
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+                "Accept": "application/json, text/plain, */*",
+            },
+            timeout=30,
+        )
+        r.raise_for_status()
+        entries = r.json()["APP_TRANSLATION"]["entries"]["loan-originators"]
+    except Exception:
+        log.exception("Could not fetch Swaper's public loan originators data.")
+        return {}
+    countries = {}
+    for slug, value in entries.items():
+        fields = [part.strip() for part in value.split(";")] if isinstance(value, str) else []
+        if len(fields) < 4 or not fields[0] or slug in CMS_IGNORED_SLUGS:
+            continue
+        names = [fields[0], CMS_ORIGINATOR_ALIASES.get(slug)]
+        parts = [part.strip() for part in fields[3].split(",") if part.strip()]
+        found = {french_country_name(part) for part in parts}
+        if len(found) != 1 or None in found:
+            continue
+        for name in names:
+            if name:
+                countries[country_name_key(name)] = next(iter(found))
+    return countries
 
 
 def fetch_breakdown(page) -> dict:
@@ -882,8 +935,7 @@ def fetch_referral_bonus_earned(page) -> float:
     rather than reflecting only that month's new bonus.
     """
     log.info("Reading 'Earned from referral' off the Refer Friends bonus page...")
-    raw_value = page.evaluate(
-        """
+    read_script = """
         () => {
             const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
             const texts = [];
@@ -895,13 +947,26 @@ def fetch_referral_bonus_earned(page) -> float:
             const idx = texts.findIndex((t) => t === 'Earned from referral');
             return idx !== -1 && idx + 1 < texts.length ? texts[idx + 1] : null;
         }
-        """
-    )
+    """
+    # The figure is rendered client-side: right after domcontentloaded it can
+    # still be a placeholder (e.g. '.'), which used to be silently read as 0.0
+    # (wiping a real 20 EUR bonus). Wait for a digit-bearing value that stays
+    # unchanged across two consecutive reads, and raise (-> retry_call) if it
+    # never appears rather than defaulting to 0.
+    raw_value = None
+    previous = None
+    for _ in range(20):
+        raw_value = page.evaluate(read_script)
+        if raw_value and re.search(r"\d", raw_value) and raw_value == previous:
+            break
+        previous = raw_value
+        page.wait_for_timeout(500)
+    else:
+        raise RuntimeError(f"'Earned from referral' never settled on a numeric value (last raw text: {raw_value!r}).")
     log.info("Raw 'Earned from referral' text: %r", raw_value)
-    value = _parse_amount(raw_value) if raw_value else None
+    value = _parse_amount(raw_value)
     if value is None:
-        log.warning("Could not find/parse 'Earned from referral' on the bonus page - defaulting to 0.0.")
-        return 0.0
+        raise RuntimeError(f"Could not parse 'Earned from referral' text {raw_value!r}.")
     return value
 
 
@@ -1739,10 +1804,10 @@ def run(headless: bool = True) -> None:
         breakdown=bonus_breakdown,
     )
 
-    loan_originators = [
-        {"name": o["originator"], "amount": o["outstanding"]}
-        for o in originators
-    ]
+    loan_originators = with_countries(
+        [{"name": o["originator"], "amount": o["outstanding"]} for o in originators],
+        fetch_originator_countries(),
+    )
 
     if current_month:
         fill_geographic_repartition_amounts(loan_originators, platform="Swaper")

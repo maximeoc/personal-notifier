@@ -152,7 +152,9 @@ Optional:
 """
 
 import calendar
+import html
 import logging
+import re
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -170,6 +172,9 @@ from shared.google_sheet import (
     fill_remaining_duration_amounts,
     buyback_days_for,
     default_after_late_days,
+    country_name_key,
+    french_country_name,
+    with_countries,
 )
 from shared.rate_sheet import fill_rate_amounts
 from shared.remaining_duration import (
@@ -311,6 +316,40 @@ def bought_back_amounts(finished: list, today: date) -> dict:
     return result
 
 
+LOAN_ORIGINATORS_PAGE_URL = "https://lendermarket.com/loan-originators"
+# The page lists each originator twice with the flag before the name (first block) or after it (parent group
+# block, "Creditstar Spain"...), both are read.
+_FLAG_THEN_NAME_RE = re.compile(
+    r'data-country-code="\w+" alt="([^"]+)"[^>]*/></div><div class="loc-td"><span[^>]*></span>'
+    r'<div data-loc-bind="name" class="loc-company-name">([^<]+)</div>'
+)
+_NAME_THEN_FLAG_RE = re.compile(
+    r'class="loc-(?:company|sub)-name">([^<]+)</div></div><div class="loc-td loc-nowrap">'
+    r'<img data-country-code="\w+" alt="([^"]+)"'
+)
+
+
+def fetch_originator_countries() -> dict:
+    """{country_name_key(originator): country (French name)} from Lendermarket's public "Loan originators" page (no
+    login; verified live 2026-12-01, e.g. Dineo -> Spain, Creditstar Sweden -> Sweden). Best effort: {} on any error."""
+    try:
+        r = requests.get(LOAN_ORIGINATORS_PAGE_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+        r.raise_for_status()
+        page = r.text
+    except Exception:
+        log.exception("Could not fetch Lendermarket's public originators page.")
+        return {}
+    pairs = [(name, country) for country, name in _FLAG_THEN_NAME_RE.findall(page)] + _NAME_THEN_FLAG_RE.findall(page)
+    countries = {}
+    for name, raw_country in pairs:
+        country = french_country_name(html.unescape(raw_country).strip())
+        if country:
+            countries[country_name_key(html.unescape(name))] = country
+        else:
+            log.warning("Unknown Lendermarket country %r for %s.", raw_country, name)
+    return countries
+
+
 def aggregate_by_lender(investments: list) -> list:
     """Group investments by loan originator (fournisseur de crédit) and sum
     the remaining principal (capital restant) for each - one entry per
@@ -345,7 +384,7 @@ def _base_term(loan: dict):
         return base_term_from_days(loan.get("totalTermInDays"))
 
 
-def aggregate_remaining_durations(investments: list, today: date, rates=None) -> dict:
+def aggregate_remaining_durations(investments: list, today: date, rates=None, buyback_terms=None) -> dict:
     """Group investments by loan originator (same key as aggregate_by_lender),
     then by remaining term as of `today` (months, days):
     {originator: {(months, days): remaining principal}}. The maturity date is
@@ -364,7 +403,11 @@ def aggregate_remaining_durations(investments: list, today: date, rates=None) ->
     `loan.status` "DEFAULT"/"DEFAULTED" (INFERRED, no defaulted loan on the
     account to verify; active/finished investments only ever showed ACTIVE/
     FINISHED) the "default" one. Otherwise the remaining term
-    above applies."""
+    above applies.
+
+    `buyback_terms` (optional dict, filled in place): {originator: {term: {time left before the buyback
+    (months, days): principal}}} for the late / buyback / default loans: the buyback delay counted from the final
+    (extended) maturity, negative once passed - for the "Durée avant buyback" column."""
     result = {}
     for inv in investments:
         loan = inv.get("loan") or {}
@@ -417,6 +460,12 @@ def aggregate_remaining_durations(investments: list, today: date, rates=None) ->
             )
         if term is None:
             term = remaining_months_and_days(today, maturity)
+        elif buyback_terms is not None and buyback_days:
+            # Délai de buyback ("durée" tab) compté depuis l'échéance finale (prolongée), comme le classement buyback
+            # ci-dessus et les conditions de Lendermarket (et non depuis une échéance intermédiaire manquée).
+            left = remaining_months_and_days(today, maturity + timedelta(days=buyback_days))
+            by_left = buyback_terms.setdefault(lender_name, {}).setdefault(term, {})
+            by_left[left] = by_left.get(left, 0.0) + remaining
         durations = result.setdefault(lender_name, {})
         durations[term] = durations.get(term, 0.0) + remaining
         if rates is not None:
@@ -1167,7 +1216,7 @@ def run() -> None:
     ]
 
     if current_month:
-        fill_geographic_repartition_amounts(loan_originators, platform="Lendermarket")
+        fill_geographic_repartition_amounts(with_countries(loan_originators, fetch_originator_countries()), platform="Lendermarket")
 
         # "non investi" row (added 2026-08-10): reuses
         # lendermarket_monitor.fetch_account_balance() (investorAvailableBalanceAmount),
@@ -1189,9 +1238,11 @@ def run() -> None:
             except Exception:
                 log.exception("Failed to compute Lendermarket's bought-back amounts - ignored.")
                 bought_back = {}
+            buyback_terms = {}
+            durations = aggregate_remaining_durations(investments, today_date, rates=rates, buyback_terms=buyback_terms)
             fill_remaining_duration_amounts(
-                "Lendermarket", aggregate_remaining_durations(investments, today_date, rates=rates), rates=rates,
-                reclassify_buyback=False, bought_back=bought_back,
+                "Lendermarket", durations, rates=rates, reclassify_buyback=False, bought_back=bought_back,
+                buyback_terms=buyback_terms,
             )
         except Exception:
             log.exception("Failed to update the 'durée' sheet for Lendermarket.")

@@ -11,11 +11,13 @@ Sources (pages publiques, aucun login, pas de navigateur ; payload Next.js des p
   MiFID II, ...), adresse du siège, autorité de surveillance, indemnisation, fonds séparés,
   sanctions, nature du contrat, fiscalité (WHT, IFU, 3916...), ticket minimal, AutoInvest,
   Trustpilot, avantages / inconvénients, notes ;
-- /reglementation-p2p : pays d'agrément et modèle économique de chaque plateforme.
+- /reglementation-p2p : pays d'agrément et modèle économique de chaque plateforme, entité qui
+  gère le compte (formulaire 3916) et avis de changement d'entité / d'adresse.
 
 L'onglet est entièrement réécrit à chaque lancement : une section par catégorie, une ligne
-par plateforme et, dessous, une ligne par société de prêts rattachée. Les commentaires
-internes du site ne sont pas lus.
+par plateforme et, dessous, une ligne par société de prêts rattachée. Les plateformes masquées du
+comparateur public (`affichage: false`) sont ignorées, avec les sociétés qui ne dépendent que d'elles.
+Les commentaires internes du site ne sont pas lus.
 
 Lancement : python -m scripts.sync_plateformes   (DRY_RUN=1 pour ne rien écrire)
 """
@@ -84,8 +86,6 @@ COMPARATOR_CRITERIA = {
     "Autorité de surveillance": "Autorité de surveillance",
     "Indemnisation plafond": "Indemnisation plafond",
     "Fonds séparés": "Fonds séparés",
-    "Année lancement": "Année lancement",
-    "Défauts investisseurs": "Défauts investisseurs",
     "Sanctions du régulateur": "Sanctions du régulateur",
     "Nature du contrat": "Nature du contrat",
     "WHT Tax": "WHT",
@@ -112,12 +112,13 @@ OWN_COMMENT_COLUMNS = {"Cadre réglementaire": "Commentaire cadre", "Sanctions d
 
 COLUMNS = [
     "Catégorie", "Cadre réglementaire", "Pays du siège",
-    "Pays d'agrément", "Adresse Cerfa 3916", "Autorité de surveillance", "Indemnisation plafond",
+    "Pays d'agrément", "Adresse Cerfa 3916", "Entité gestionnaire 3916", "Avis de changement 3916",
+    "Autorité de surveillance", "Indemnisation plafond",
     "Fonds séparés", "Sanctions du régulateur", "Nature du contrat", "Modèle économique",
     *NOTE_COLUMNS.values(), "Base de la note globale", "Détail des points",
     "WHT", "IFU", "Tax report", "Compte étranger 3916", "Impôts", "Ticket minimal", "AutoInvest",
     "Trustpilot note", "Trustpilot nb avis", "Bonus", "Avantages", "Inconvénients",
-    "Indicateurs de performance", "Clôturée le", "Année lancement", "Défauts investisseurs", "Seuil de liquidités",
+    "Indicateurs de performance", "Clôturée le", "Seuil de liquidités",
     "Groupe", "Pays du siège du groupe", "Pays d'activité",
     "Commentaire cadre", "Commentaire sanctions", "Autres commentaires comparateur", "Commentaire du site",
 ]
@@ -265,6 +266,23 @@ def parse_comparator(page: str) -> tuple[dict[int, dict[str, str]], list[str]]:
     return out, problems
 
 
+def hidden_platform_ids(page: str) -> set[int]:
+    """Plateformes masquées du comparateur public (`affichage: false`)."""
+    brokers = extract_list(rsc_payload(page), "brokers")
+    return {b["plateformeId"] for b in brokers if b.get("affichage") is False}
+
+
+def drop_hidden(plateformes: list[dict], societes: list[dict], hidden: set[int]) -> tuple[list[dict], list[dict]]:
+    """Retire les plateformes masquées et les sociétés de prêts qui n'étaient rattachées qu'à elles
+    (les sociétés sans aucune plateforme restent, elles ne dépendent pas du comparateur)."""
+    kept_societes = []
+    for s in societes:
+        if s["plateformeIds"] and s["plateformeIds"] <= hidden:
+            continue
+        kept_societes.append({**s, "plateformeIds": s["plateformeIds"] - hidden})
+    return [p for p in plateformes if p["id"] not in hidden], kept_societes
+
+
 def regulation_key(name: str) -> str:
     key = norm(name.replace("*", ""))
     return REGULATION_ALIASES.get(key, key)
@@ -274,11 +292,45 @@ REGULATION_TABLES = {
     "agrement": ("« Plateforme / Pays d'agrément »", "Pays d'agrément"),
     "modele": ("« Plateforme / Pays / Modèle »", "Modèle économique"),
 }
+# Colonnes alimentées par la page réglementation : table -> colonne. Les deux dernières viennent de la
+# liste des adresses du formulaire 3916 (`platforms3916`), pas d'un tableau HTML.
+REGULATION_COLUMNS = {**{key: column for key, (_, column) in REGULATION_TABLES.items()},
+                      "entite3916": "Entité gestionnaire 3916", "avis3916": "Avis de changement 3916"}
+KNOWN_3916_KEYS = {"name", "accountManagerDesignation", "country", "street", "postalLine", "addressNotice"}
+KNOWN_3916_NOTICE_KEYS = {"message", "accountManagerDesignation", "country", "street", "postalLine"}
+
+
+def parse_3916(payload: str) -> tuple[dict[str, dict[str, str]], list[str]]:
+    """Liste des adresses du formulaire 3916 : entité qui gère le compte et avis de changement
+    (nouvelle entité / adresse), par nom de plateforme normalisé. Contient aussi des courtiers et
+    des plateformes crypto absents du Sheet : ils sont simplement sans correspondance."""
+    try:
+        entries = extract_list(payload, "platforms3916")
+    except RuntimeError:
+        return {"entite3916": {}, "avis3916": {}}, [
+            "Page réglementation : liste des adresses 3916 introuvable (la structure de la page a changé) ; "
+            "les colonnes « Entité gestionnaire 3916 » et « Avis de changement 3916 » sont vides."]
+    problems = new_keys("réglementation, adresse 3916", entries, KNOWN_3916_KEYS)
+    problems += new_keys("réglementation, avis de changement 3916",
+                         [e["addressNotice"] for e in entries if isinstance(e.get("addressNotice"), dict)],
+                         KNOWN_3916_NOTICE_KEYS)
+    entities, notices = {}, {}
+    for entry in entries:
+        key = regulation_key(entry.get("name") or "")
+        entities[key] = (entry.get("accountManagerDesignation") or "").strip()
+        notice = entry.get("addressNotice")
+        if isinstance(notice, dict):
+            address = ", ".join(str(notice[k]).strip() for k in
+                                ("accountManagerDesignation", "street", "postalLine", "country") if notice.get(k))
+            message = (notice.get("message") or "").strip()
+            notices[key] = f"{message} Nouvelle entité : {address}." if address else message
+    return {"entite3916": entities, "avis3916": notices}, problems
 
 
 def parse_regulation(page: str) -> tuple[dict[str, dict[str, str]], list[str]]:
-    """Tableaux de la page réglementation, indexés par nom de plateforme normalisé :
-    {"agrement": {plateforme: pays}, "modele": {plateforme: modèle}},
+    """Données de la page réglementation, indexées par nom de plateforme normalisé :
+    {"agrement": {plateforme: pays}, "modele": {plateforme: modèle},
+    "entite3916": {plateforme: entité}, "avis3916": {plateforme: avis}},
     et la liste des tableaux attendus qui n'ont pas été trouvés (colonnes alors vides)."""
     payload = rsc_payload(page)
     out = {"agrement": {}, "modele": {}}
@@ -303,7 +355,8 @@ def parse_regulation(page: str) -> tuple[dict[str, dict[str, str]], list[str]]:
                 f"la colonne « {column} » est vide pour toutes les plateformes."
                 for key, (label, column) in REGULATION_TABLES.items() if not out[key]]
     problems += [f"{PREFIX} : tableau « {name} » de la page réglementation" for name in unknown_tables]
-    return out, problems
+    out_3916, problems_3916 = parse_3916(payload)
+    return {**out, **out_3916}, problems + problems_3916
 
 
 def merge_sources(map_plateformes: list[dict], map_societes: list[dict], bilans_plateformes: list[dict],
@@ -405,8 +458,8 @@ def build_grid(plateformes: list[dict], societes: list[dict], comparator: dict[i
                         "Adresse Cerfa 3916": ", ".join(part.strip() for part in
                                                         info["Adresse Cerfa 3916"].splitlines() if part.strip())}
                 values.update(info)
-            for table, column in (("agrement", "Pays d'agrément"), ("modele", "Modèle économique")):
-                if key in regulation[table]:
+            for table, column in REGULATION_COLUMNS.items():
+                if key in regulation.get(table, {}):
                     values[column] = strip_decorations(regulation[table][key])
                     used_regulation.add((table, key))
             grid.append(line(p["nom"], **values))
@@ -555,7 +608,9 @@ def sync() -> None:
     map_payload = rsc_payload(fetch_page(MAP_URL))
     map_plateformes, map_societes = extract_list(map_payload, "plateformes"), extract_list(map_payload, "societes")
     bilans_plateformes, bilans_societes, bilans_links = fetch_reference_data(fetch_page(BILANS_URL))
-    comparator, problems = parse_comparator(fetch_page(COMPARATOR_URL))
+    comparator_page = fetch_page(COMPARATOR_URL)
+    comparator, problems = parse_comparator(comparator_page)
+    hidden = hidden_platform_ids(comparator_page)
     try:
         regulation, regulation_problems = parse_regulation(fetch_page(REGULATION_URL))
     except Exception as exc:
@@ -574,8 +629,13 @@ def sync() -> None:
     codes += [c for s in societes for c in [s.get("siege"), s.get("siege_groupe"), *(s.get("pays") or [])]]
     problems += new_values("code pays (affiché tel quel dans le sheet)",
                            (c.strip().upper() for c in codes if c and c.strip()), COUNTRY_NAMES)
-    log.info("Site : %d plateformes, %d sociétés, %d plateformes au comparateur, %d agréments.",
-             len(plateformes), len(societes), len(comparator), len(regulation["agrement"]))
+    hidden_keys = {regulation_key(p["nom"]) for p in plateformes if p["id"] in hidden}
+    plateformes, societes = drop_hidden(plateformes, societes, hidden)
+    regulation = {table: {k: v for k, v in rows.items() if k not in hidden_keys}
+                  for table, rows in regulation.items()}
+    log.info("Site : %d plateformes (%d masquées du comparateur, ignorées), %d sociétés, "
+             "%d plateformes au comparateur, %d agréments.",
+             len(plateformes), len(hidden), len(societes), len(comparator), len(regulation["agrement"]))
     if not plateformes or not societes or not comparator:
         raise RuntimeError("Données du site vides : écriture annulée.")
 

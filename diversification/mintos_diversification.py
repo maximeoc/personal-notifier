@@ -289,6 +289,9 @@ from shared.google_sheet import (
     fill_geographic_repartition_uninvested_amount,
     fill_remaining_duration_amounts,
     default_after_late_days,
+    country_name_key,
+    french_country_name,
+    with_countries,
 )
 from shared.rate_sheet import fill_rate_amounts
 from shared.remaining_duration import RateWeights, base_term_between, overdue_months_and_days, remaining_months_and_days
@@ -520,6 +523,58 @@ def _percent(value):
         return None
 
 
+def fetch_originator_countries(session: requests.Session, loan_investments: list | None = None, bond_issuers=()) -> dict:
+    """{country_name_key(originator): country (French name)} from `GET .../v1/lenders` (public, verified live 2026-12-01:
+    each lending company has `country.iso` and a `groupId`). The Sheet's rows are per lender GROUP (the name of
+    portfolio-distributions), so a group whose companies all sit in ONE country gets that country. For a multi-country
+    group (Mogo, Creditstar, ID Finance...) the country of the companies actually held is used (`loan_investments`,
+    see fetch_loan_investments()), when they are all in one country; otherwise the group is left out so that it is
+    reported instead of being given a wrong country. Groups that also hold bonds (`bond_issuers`) only use the
+    group-wide rule, a bond's issuing company being unknown. Best effort: {} on any error."""
+    try:
+        r = session.get(PORTFOLIO_DISTRIBUTIONS_URL, timeout=20)
+        distribution = ((r.json() or {}).get("loanOriginators") or {}).get("distribution") or [] if r.ok else []
+        group_names = {str(item.get("id")): item.get("name") for item in distribution}
+        r = session.get(LENDERS_URL, timeout=20)
+        if not r.ok:
+            raise RuntimeError(f"status {r.status_code}")
+        lenders = (r.json() or {}).get("items") or []
+    except Exception:
+        log.exception("Could not fetch Mintos' lender countries.")
+        return {}
+
+    countries_by_group = {}
+    identifiers = {}
+    country_by_company = {}
+    for lender in lenders:
+        group_id = str(lender.get("groupId"))
+        iso = ((lender.get("country") or {}).get("iso") or "").upper()
+        country = french_country_name(iso) if iso else None
+        countries_by_group.setdefault(group_id, set()).add(country)
+        identifiers[group_id] = lender.get("lenderGroupIdentifier")
+        country_by_company[str(lender.get("id"))] = country
+
+    result = {}
+    for group_id, countries in countries_by_group.items():
+        if len(countries) != 1 or None in countries:
+            continue
+        country = next(iter(countries))
+        for name in (group_names.get(group_id), identifiers.get(group_id)):
+            if name:
+                result[country_name_key(name)] = country
+
+    bond_keys = {country_name_key(name) for name in bond_issuers}
+    held = {}
+    for investment in loan_investments or []:
+        key = country_name_key(investment.get("originator"))
+        if key and key not in bond_keys and investment.get("amount", 0) > 0 and investment.get("company_id"):
+            held.setdefault(key, set()).add(country_by_company.get(investment["company_id"]))
+    for key, countries in held.items():
+        if len(countries) == 1 and None not in countries:
+            result[key] = next(iter(countries))
+    return result
+
+
 def _loan_originator_names_by_company(session: requests.Session) -> dict:
     """{lenderCompanyId: originator name as shown by the portfolio
     distribution}. An investment only carries its lender company id (and a
@@ -576,6 +631,7 @@ def fetch_loan_investments(session: requests.Session) -> list:
                     "next_payment": _parse_maturity_date(item.get("nextPaymentDate")),
                     "rate": _percent(item.get("interestRate")),
                     "isin": item.get("isin"),
+                    "company_id": str(item.get("lenderCompanyId")),
                 }
             )
         if not (data.get("pagination") or {}).get("hasNextPage"):
@@ -693,7 +749,8 @@ def fetch_late_loans(session: requests.Session, investments: list, today: date) 
 
 
 def aggregate_remaining_durations(
-    investments: list, today: date, rates: RateWeights | None = None, base_terms: dict | None = None
+    investments: list, today: date, rates: RateWeights | None = None, base_terms: dict | None = None,
+    buyback_terms: dict | None = None,
 ) -> dict:
     """Group investments (loans + bonds, merged by issuer name like the geo
     sheet) by remaining term as of `today` (months, days):
@@ -710,7 +767,11 @@ def aggregate_remaining_durations(
     `pendingPaymentAmount` is just payments in transit (e.g. rebuy proceeds)
     and `nextPaymentDate` is a pool-level date that can be stale. A note in
     recovery without any late loan (none found, or lookup failed) falls back
-    to its `nextPaymentDate` for the whole amount."""
+    to its `nextPaymentDate` for the whole amount.
+
+    `buyback_terms` (optional dict, filled in place): {originator: {late term: {(months, days) left before the
+    buyback: amount}}}, the originator's buyback delay counted from the real unpaid due date (not recovered from the
+    "1 mois 2 jours" label, which is ambiguous at month ends)."""
     result = {}
     for inv in investments:
         originator = inv.get("originator")
@@ -727,6 +788,11 @@ def aggregate_remaining_durations(
             term = overdue_months_and_days(today, due, default=in_recovery or (today - due).days > default_after_late_days(PLATFORM_LABEL, originator))
             if term is not None:
                 pieces.append((term, inv["amount"] * share))
+                buyback_days = buyback_days_for(PLATFORM_LABEL, originator) if buyback_terms is not None else None
+                if buyback_days:
+                    left = remaining_months_and_days(today, due + timedelta(days=buyback_days))
+                    by_left = buyback_terms.setdefault(originator, {}).setdefault(term, {})
+                    by_left[left] = by_left.get(left, 0.0) + inv["amount"] * share
         if late_share < 1.0:
             pieces.append((remaining_months_and_days(today, inv["maturity"]), inv["amount"] * (1.0 - late_share)))
         base_term = (base_terms or {}).get(inv.get("isin"))
@@ -1812,7 +1878,16 @@ def run(session: requests.Session | None = None) -> None:
     # rows below it, same pattern as Swaper. Per-issuer amounts are also
     # only the CURRENT balance, so only written for the real current month.
     if current_month:
-        geo_entries = [{"name": name, "amount": round(amount, 2)} for name, amount in combined_originators.items()]
+        # Fetched once for the country detection below and the "durée" tab.
+        try:
+            loan_investments = fetch_loan_investments(session)
+        except Exception:
+            log.exception("Failed to fetch Mintos' loan investments.")
+            loan_investments = None
+        geo_entries = with_countries(
+            [{"name": name, "amount": round(amount, 2)} for name, amount in combined_originators.items()],
+            fetch_originator_countries(session, loan_investments, [o["originator"] for o in bond_issuers]),
+        )
         fill_geographic_repartition_amounts(geo_entries, platform="Mintos")
         fill_geographic_repartition_uninvested_amount("Mintos", account_summary["available"])
         # Seules les obligations (bonds-api) exposent leur échéance : les prêts individuels ne sont pas récupérés ici.
@@ -1824,13 +1899,17 @@ def run(session: requests.Session | None = None) -> None:
         # must not fail the whole run.
         rates = RateWeights()
         try:
-            investments = fetch_loan_investments(session) + fetch_bond_investments(session)
+            if loan_investments is None:
+                loan_investments = fetch_loan_investments(session)
+            investments = loan_investments + fetch_bond_investments(session)
             base_terms = fetch_note_series_base_terms(session, investments)
             fetch_late_loans(session, investments, today_date)
+            buyback_terms = {}
             fill_remaining_duration_amounts(
                 "Mintos",
-                aggregate_remaining_durations(investments, today_date, rates, base_terms),
+                aggregate_remaining_durations(investments, today_date, rates, base_terms, buyback_terms),
                 rates=rates,
+                buyback_terms=buyback_terms,
                 bought_back=bought_back_amounts(all_entries, update_isin_originators(investments), today_date),
             )
         except Exception:
