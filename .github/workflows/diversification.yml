@@ -49,11 +49,11 @@ on:
         type: boolean
         required: false
         default: true
-      run_peerberry:
-        description: "PeerBerry"
-        type: boolean
-        required: false
-        default: true
+      # run_peerberry:
+      #   description: "PeerBerry"
+      #   type: boolean
+      #   required: false
+      #   default: true
       # run_goandgrow:
       #   description: "Go & Grow"
       #   type: boolean
@@ -656,68 +656,68 @@ jobs:
             diversification/monefit_rate_history_state.json
           key: monefit-diversification-state-${{ github.run_id }}
 
-  peerberry:
-    needs: monefit
-    if: ${{ always() && inputs.run_peerberry }}
-    runs-on: ubuntu-22.04
-    concurrency:
-      group: peerberry-diversification
-      cancel-in-progress: false
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
+  # peerberry:
+  #   needs: monefit
+  #   if: ${{ always() && inputs.run_peerberry }}
+  #   runs-on: ubuntu-22.04
+  #   concurrency:
+  #     group: peerberry-diversification
+  #     cancel-in-progress: false
+  #   steps:
+  #     - name: Checkout repository
+  #       uses: actions/checkout@v7
 
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements.txt
+  #     - name: Set up Python
+  #       uses: actions/setup-python@v7
+  #       with:
+  #         python-version: "3.12"
+  #         cache: pip
+  #         cache-dependency-path: requirements.txt
 
-      - name: Install Python dependencies
-        run: pip install -r requirements.txt
+  #     - name: Install Python dependencies
+  #       run: pip install -r requirements.txt
 
-      # No Playwright/Chromium install needed - PeerBerry logs in via a
-      # pure-HTTP replay of its login/2FA API flow instead (see
-      # monitors/peerberry_monitor.py's module docstring) - just
-      # `requests`/`pyotp`, already in requirements.txt. Session state
-      # (cookies + bearer token) is persisted across runs alongside the
-      # XIRR cashflow cache below - avoids a real login (incl. a TOTP
-      # submission) for every month of a backfill, only logging in again
-      # once the persisted session stops working.
+  #     # No Playwright/Chromium install needed - PeerBerry logs in via a
+  #     # pure-HTTP replay of its login/2FA API flow instead (see
+  #     # monitors/peerberry_monitor.py's module docstring) - just
+  #     # `requests`/`pyotp`, already in requirements.txt. Session state
+  #     # (cookies + bearer token) is persisted across runs alongside the
+  #     # XIRR cashflow cache below - avoids a real login (incl. a TOTP
+  #     # submission) for every month of a backfill, only logging in again
+  #     # once the persisted session stops working.
 
-      - name: Restore persisted state (session + XIRR cashflow cache)
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            diversification/peerberry_diversification_session_state.json
-            diversification/peerberry_xirr_cashflows_state.json
-            diversification/peerberry_duration_status_state.json
-            diversification/peerberry_rate_history_state.json
-          key: peerberry-diversification-state-${{ github.run_id }}
-          restore-keys: |
-            peerberry-diversification-state-
+  #     - name: Restore persisted state (session + XIRR cashflow cache)
+  #       uses: actions/cache/restore@v6
+  #       with:
+  #         path: |
+  #           diversification/peerberry_diversification_session_state.json
+  #           diversification/peerberry_xirr_cashflows_state.json
+  #           diversification/peerberry_duration_status_state.json
+  #           diversification/peerberry_rate_history_state.json
+  #         key: peerberry-diversification-state-${{ github.run_id }}
+  #         restore-keys: |
+  #           peerberry-diversification-state-
 
-      - name: Run PeerBerry diversification report
-        env:
-          PEERBERRY_EMAIL: ${{ secrets.PEERBERRY_EMAIL }}
-          PEERBERRY_PASSWORD: ${{ secrets.PEERBERRY_PASSWORD }}
-          PEERBERRY_TOTP_SECRET: ${{ secrets.PEERBERRY_TOTP_SECRET }}
-          PEERBERRY_SEED_SESSION: ${{ secrets.PEERBERRY_SEED_SESSION }}
-          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
-          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
-        run: bash scripts/run_diversification_for_month_range.sh diversification.peerberry_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
+  #     - name: Run PeerBerry diversification report
+  #       env:
+  #         PEERBERRY_EMAIL: ${{ secrets.PEERBERRY_EMAIL }}
+  #         PEERBERRY_PASSWORD: ${{ secrets.PEERBERRY_PASSWORD }}
+  #         PEERBERRY_TOTP_SECRET: ${{ secrets.PEERBERRY_TOTP_SECRET }}
+  #         PEERBERRY_SEED_SESSION: ${{ secrets.PEERBERRY_SEED_SESSION }}
+  #         GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+  #         GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+  #       run: bash scripts/run_diversification_for_month_range.sh diversification.peerberry_diversification "${{ github.event.inputs.start_month }}" "${{ github.event.inputs.end_month }}"
 
-      - name: Save persisted state (session + XIRR cashflow cache) for the next run
-        if: always()
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            diversification/peerberry_diversification_session_state.json
-            diversification/peerberry_xirr_cashflows_state.json
-            diversification/peerberry_duration_status_state.json
-            diversification/peerberry_rate_history_state.json
-          key: peerberry-diversification-state-${{ github.run_id }}
+  #     - name: Save persisted state (session + XIRR cashflow cache) for the next run
+  #       if: always()
+  #       uses: actions/cache/save@v6
+  #       with:
+  #         path: |
+  #           diversification/peerberry_diversification_session_state.json
+  #           diversification/peerberry_xirr_cashflows_state.json
+  #           diversification/peerberry_duration_status_state.json
+  #           diversification/peerberry_rate_history_state.json
+  #         key: peerberry-diversification-state-${{ github.run_id }}
 
   goandgrow:
     needs: peerberry

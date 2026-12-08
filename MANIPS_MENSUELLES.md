@@ -56,6 +56,7 @@ python -m portfolio.sheet_pee
 ```
 
 - `--transactions` ajoute les nouvelles transactions à `portfolio_imports/esalia/transactions.json` (ledger sans écrasement).
+- `sheet_pee` écrit aussi la valeur officielle de la part CGI et sa date (dernier `plans_*.json`) dans l'onglet « référence CGI » (créé s'il manque) : c'est le point de départ de l'estimation quotidienne `updatePEECGI` (Apps Script). Relancer `esalia_fetch` puis `sheet_pee` recale l'estimation.
 - `sheet_pee` remplit le bloc « CGI » : nombre de parts, valeur unitaire, abondement en négatif (donc le coût du bloc = ce que tu paies toi-même). Les versements d'avant 2026 sont ajoutés en constante dans les lignes « depuis le début ».
 - Contrôle : le total de parts de `C886` doit être égal au nombre de parts affiché dans l'espace Esalia.
 - Chaque connexion demande un nouveau code unique ; il n'est pas mémorisé.
