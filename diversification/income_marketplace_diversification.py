@@ -130,8 +130,10 @@ Required environment variables:
                                        *_diversification.py.
 """
 
+import html
 import logging
 import os
+import re
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -139,6 +141,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import pyotp
+import requests
 from dotenv import load_dotenv
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -154,6 +157,7 @@ from shared.google_sheet import (
     fill_geographic_repartition_uninvested_amount,
     fill_remaining_duration_amounts,
     default_after_late_days,
+    french_country_name,
 )
 from shared.rate_sheet import fill_rate_amounts
 from shared.remaining_duration import (
@@ -463,7 +467,8 @@ def fetch_investments(page, token: str) -> list:
     i18n also defines "60+d"/"buybackInitiated" ("Buyback initiated": more
     than 60 days late, buyback obligation triggered; observed live 2026-10-31),
     "forcedBuyback" and "paidBack" - never observed on the account, so only
-    inferred. `buyback_guarantee` is `loan_buyback_guarantee == 1`. `base_term` is the loan's original term
+    inferred. `buyback_guarantee` is `loan_buyback_guarantee == 1`. `buyback_date` is the loan's early-buyback date
+    (`loan_buyback_date`, only for a guaranteed loan, None otherwise or if unparseable). `base_term` is the loan's original term
     (see _base_term), None if unknown."""
     data = _fetch_json(page, f"{INVESTMENTS_URL}?page_size={INVESTMENTS_DEFAULT_PAGE_SIZE}", token)
     items = data.get("items") or []
@@ -489,6 +494,10 @@ def fetch_investments(page, token: str) -> list:
             rate = float(item.get("loan_investor_interest_rate"))
         except (TypeError, ValueError):
             rate = None
+        try:
+            buyback_date = date.fromisoformat(str(item.get("loan_buyback_date"))[:10]) if item.get("loan_buyback_guarantee") == 1 else None
+        except ValueError:
+            buyback_date = None
         investments.append(
             {
                 "rate": rate,
@@ -496,12 +505,50 @@ def fetch_investments(page, token: str) -> list:
                 "originator": (item.get("loan_originator_name") or "Unknown").strip(),
                 "outstanding": float(item.get("investment_outstanding_principal") or 0.0),
                 "maturity": maturity,
+                "buyback_date": buyback_date,
                 "status": str(item.get("loan_status") or "").strip(),
                 "overdue_since": overdue_since,
                 "buyback_guarantee": item.get("loan_buyback_guarantee") == 1,
             }
         )
     return investments
+
+
+LOAN_ORIGINATOR_PAGE_URL = "https://getincome.com/loan-originators/{slug}/"
+ORIGINATOR_COUNTRY_RE = re.compile(r"Country\s*</span>\s*<span[^>]*>\s*([^<]+?)\s*</span>", re.IGNORECASE)
+def fetch_originator_country(name: str) -> str | None:
+    """French country name of a loan originator, read from its public page on getincome.com
+    (/loan-originators/<slug>/, "Country" line, verified live 2026-12-01 on Virtus Lending -> Kosovo).
+    None if the page, the country or its translation is not found."""
+    slug = re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")
+    if not slug:
+        return None
+    try:
+        response = requests.get(
+            LOAN_ORIGINATOR_PAGE_URL.format(slug=slug), headers={"User-Agent": "Mozilla/5.0"}, timeout=20,
+        )
+    except requests.RequestException as exc:
+        log.warning("Country of '%s' not read (%s).", name, exc)
+        return None
+    match = ORIGINATOR_COUNTRY_RE.search(response.text) if response.status_code == 200 else None
+    if not match:
+        log.warning("Country of '%s' not found on %s (HTTP %s).", name, response.url, response.status_code)
+        return None
+    english = html.unescape(match.group(1)).strip()
+    country = french_country_name(english)
+    if not country:
+        log.warning("Unknown country '%s' for '%s': add it to google_sheet.ENGLISH_COUNTRY_TO_ISO2.", english, name)
+    return country
+
+
+def add_originator_countries(companies: list) -> list:
+    """`companies` ([{"name", "amount"}]) with the originator's "country" when it can be detected, so that
+    fill_geographic_repartition_amounts() fills the matching country column of "Répartition géographique"."""
+    result = []
+    for company in companies:
+        country = fetch_originator_country(company["name"]) if company["amount"] > 0 else None
+        result.append({**company, "country": country} if country else company)
+    return result
 
 
 def companies_from_investments(investments: list) -> list:
@@ -565,7 +612,9 @@ def _overdue_term(inv: dict, today: date):
     return term
 
 
-def aggregate_remaining_durations(investments: list, today: date, rates: RateWeights | None = None) -> dict:
+def aggregate_remaining_durations(
+    investments: list, today: date, rates: RateWeights | None = None, buyback_terms: dict | None = None,
+) -> dict:
     """Group investments by loan originator (same key as the geographic
     repartition), then by remaining term as of `today` (months, days):
     {originator: {(months, days): outstanding}}. Late loans (status "1-15d"/
@@ -573,7 +622,9 @@ def aggregate_remaining_durations(investments: list, today: date, rates: RateWei
     payment date; "Buyback initiated" (60+ days, verified live 2026-10-31) ones
     get the "buyback" key variant while the loan has a buyback guarantee, otherwise a "default"
     marker (see _overdue_term). Fully repaid investments are ignored;
-    non-late ones without a maturity date are skipped (with a warning)."""
+    non-late ones without a maturity date are skipped (with a warning).
+    `buyback_terms` (filled in place when given): {originator: {term: {(months, days) to the early-buyback date:
+    outstanding}}} for every loan that has a buyback date, late or not; negative once the date is past."""
     result = {}
     for inv in investments:
         if inv["outstanding"] <= 0:
@@ -586,6 +637,11 @@ def aggregate_remaining_durations(investments: list, today: date, rates: RateWei
             term = remaining_months_and_days(today, inv["maturity"])
         durations = result.setdefault(inv["originator"], {})
         durations[term] = durations.get(term, 0.0) + inv["outstanding"]
+        buyback_date = inv.get("buyback_date")
+        if buyback_terms is not None and buyback_date is not None:
+            by_buyback = buyback_terms.setdefault(inv["originator"], {}).setdefault(term, {})
+            buyback_term = remaining_months_and_days(today, buyback_date)
+            by_buyback[buyback_term] = by_buyback.get(buyback_term, 0.0) + inv["outstanding"]
         if rates is not None:
             if inv.get("base_term") is None:
                 log.warning("No base term found for an investment of %s (%.2f EUR) - excluded from the 'taux' sheet.", inv["originator"], inv["outstanding"])
@@ -750,12 +806,13 @@ def run() -> None:
             remaining_durations = None
             investments_companies = None
             duration_rates = RateWeights()
+            buyback_terms = {}
             if current_month:
                 # Own try/except: the "durée" tab is a secondary view, its failure must not fail the whole run.
                 try:
                     investments = fetch_investments(page, token)
                     investments_companies = companies_from_investments(investments)
-                    remaining_durations = aggregate_remaining_durations(investments, today_date, duration_rates)
+                    remaining_durations = aggregate_remaining_durations(investments, today_date, duration_rates, buyback_terms)
                     durations_total = sum(a for terms in remaining_durations.values() for a in terms.values())
                     if abs(durations_total - overview["invested_total"]) > 0.01:
                         log.warning(
@@ -1080,12 +1137,14 @@ def run() -> None:
                         c["name"], chart.get(c["name"], 0.0), c["amount"],
                     )
             companies = investments_companies
-        fill_geographic_repartition_amounts(companies, platform="Income Marketplace")
+        fill_geographic_repartition_amounts(add_originator_countries(companies), platform="Income Marketplace")
         fill_geographic_repartition_uninvested_amount("Income Marketplace", overview["cash_balance"])
 
         if remaining_durations is not None:
             try:
-                fill_remaining_duration_amounts("Income Marketplace", remaining_durations, rates=duration_rates, reclassify_buyback=False)
+                fill_remaining_duration_amounts(
+                    "Income Marketplace", remaining_durations, rates=duration_rates, reclassify_buyback=False, buyback_terms=buyback_terms,
+                )
             except Exception:
                 log.exception("Failed to update the 'durée' sheet for Income Marketplace.")
             else:

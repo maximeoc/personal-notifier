@@ -5,7 +5,6 @@ import os
 import smtplib
 import logging
 from math import isfinite
-from email.mime.image import MIMEImage
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 log = logging.getLogger("notifier")
@@ -33,8 +32,11 @@ def _robot_config_lines(config) -> list:
     if config is None:
         return []
     lines = ["", "=== Config robot utilisée ==="]
-    country_pct = getattr(config, "country_max_pct", None)
-    lines.append(f"Plafond par pays : {country_pct:g}% du solde" if country_pct is not None else "Plafond par pays : aucun")
+    country_cap = config.country_cap_label()
+    lines.append(
+        f"Plafond par pays : {country_cap}{'' if getattr(config, 'country_max_amount', None) is not None else ' du solde'}"
+        if country_cap is not None else "Plafond par pays : aucun"
+    )
     for loan in config.loans.values():
         if not (loan.active or loan.secondary_active):
             continue
@@ -42,7 +44,7 @@ def _robot_config_lines(config) -> list:
         parts = [
             f"taux {_fmt_bounds(loan.min_rate, loan.max_rate, '%')}",
             f"montant {_fmt_bounds(loan.min_amount, loan.max_amount, ' €')}",
-            f"plafond loan {loan.max_loan_pct:g}%" if loan.max_loan_pct is not None else "plafond loan -",
+            f"plafond loan {loan.cap_label()}" if loan.has_cap else "plafond loan -",
         ]
         if loan.equal_split:
             parts.append("répartition équivalente")
@@ -144,9 +146,7 @@ def _swaper_failure_reason(attempt: dict) -> str:
     if attempt.get("error"):
         return "exception pendant la saisie du montant ou le clic sur « + »"
     if attempt.get("not_approved"):
-        return ("investissement non approuvé par Swaper (is-manual-investment-approved = false) : "
-                "se connecter à Swaper et cocher « I accept the terms of Assignment Agreements » "
-                "dans le modal d'achat d'un prêt ; bot en pause")
+        return "investissement non approuvé par Swaper"
     if not attempt.get("modal_html"):
         return "aucun modal de confirmation détecté après le clic sur « + »"
     if not attempt.get("confirmed"):
@@ -528,15 +528,19 @@ def send_peerberry_invest_bot_summary_email(stats: dict, error: str | None = Non
         body_parts.append("  " + ", ".join(raw_originators_seen))
 
     country_threshold_percentage = stats.get("country_threshold_percentage")
-    if country_threshold_percentage is not None:
+    country_threshold_label = stats.get("country_threshold_label")
+    if country_threshold_percentage is not None or country_threshold_label is not None:
         total_peerberry_budget = stats.get("total_peerberry_budget", 0.0)
         body_parts.append("")
-        body_parts.append(
-            f"Seuil par pays : {country_threshold_percentage:.2f}% du budget total "
-            f"({stats.get('total_invested_all_originators', 0.0):.2f} € investis + "
-            f"{stats.get('initial_available_money', 0.0):.2f} € disponible = "
-            f"{total_peerberry_budget:.2f} €) = {stats.get('country_threshold_amount', 0.0):.2f} € max par pays"
-        )
+        if country_threshold_percentage is not None:
+            body_parts.append(
+                f"Seuil par pays : {country_threshold_percentage:.2f}% du budget total "
+                f"({stats.get('total_invested_all_originators', 0.0):.2f} € investis + "
+                f"{stats.get('initial_available_money', 0.0):.2f} € disponible = "
+                f"{total_peerberry_budget:.2f} €) = {stats.get('country_threshold_amount', 0.0):.2f} € max par pays"
+            )
+        else:
+            body_parts.append(f"Seuil par pays : {stats.get('country_threshold_amount', 0.0):.2f} € max par pays (montant fixe)")
 
         country_details = stats.get("country_details") or []
         if country_details:
@@ -548,7 +552,7 @@ def send_peerberry_invest_bot_summary_email(stats: dict, error: str | None = Non
                     f"  - {d['country']:<20s} initial : {d['initial_amount']:>10.2f} € | "
                     f"final : {d['final_amount']:>10.2f} € | "
                     f"{d['pct_of_budget']:>6.2f}% du budget "
-                    f"(seuil {country_threshold_percentage:.2f}%) -> {flag}"
+                    f"(seuil {country_threshold_label or f'{country_threshold_percentage:.2f}%'}) -> {flag}"
                 )
 
         blocked_countries = stats.get("blocked_countries") or []
@@ -561,11 +565,11 @@ def send_peerberry_invest_bot_summary_email(stats: dict, error: str | None = Non
     originator_cap_details = stats.get("originator_cap_details") or []
     if originator_cap_details:
         body_parts.append("")
-        body_parts.append("=== Plafond par loan originator (% du budget total) ===")
+        body_parts.append("=== Plafond par loan originator (% du budget total ou montant fixe) ===")
         for d in originator_cap_details:
             flag = "BLOQUÉ" if d["blocked"] else "ok"
             body_parts.append(
-                f"  - {d['originator']:<20s} plafond {d['max_percentage']:.2f}% "
+                f"  - {d['originator']:<20s} plafond {d.get('max_label') or format(d['max_percentage'], '.2f') + '%'} "
                 f"({d['threshold_amount']:.2f} €) | investi : {d['final_amount']:.2f} € "
                 f"({d['pct_of_budget']:.2f}%) -> {flag}"
             )
@@ -796,16 +800,15 @@ def send_new_bilans_email(new_bilans: list) -> None:
         log.exception("Failed to send new bilans email.")
 
 
-def send_bilans_sync_issues_email(issues: list, error: str | None = None) -> bool:
+def send_bilans_sync_issues_email(issues: list, error: str | None = None) -> None:
     """Sent by scripts/sync_bilans_financiers.py when a platform/company of the
-    "notes bilans" sheet cannot be found on the site, or when the sync crashes.
-    True if the email was sent."""
+    "notes bilans" sheet cannot be found on the site, or when the sync crashes."""
     if not all([SMTP_HOST, SMTP_USER, SMTP_PASSWORD, EMAIL_TO]):
         log.error(
             "SMTP configuration is incomplete; cannot send email. "
             "Required env vars: SMTP_HOST, SMTP_USER, SMTP_PASSWORD, EMAIL_TO."
         )
-        return False
+        return
 
     if error:
         subject = "[Bilans][ERREUR] Échec de la synchronisation des bilans financiers"
@@ -831,10 +834,8 @@ def send_bilans_sync_issues_email(issues: list, error: str | None = None) -> boo
             server.login(SMTP_USER, SMTP_PASSWORD)
             server.sendmail(EMAIL_FROM, [EMAIL_TO], msg.as_string())
         log.info("Bilans sync issues email sent to %s.", EMAIL_TO)
-        return True
     except Exception:
         log.exception("Failed to send bilans sync issues email.")
-        return False
 
 
 def _send_plain_email(subject: str, body: str, label: str) -> bool:
@@ -861,39 +862,6 @@ def _send_plain_email(subject: str, body: str, label: str) -> bool:
         return True
     except Exception:
         log.exception("Failed to send %s email.", label)
-        return False
-
-
-def send_swaper_login_failure_email(details: str, screenshot_png: bytes | None = None) -> bool:
-    """Sent when Swaper keeps rejecting the login: `details` is the page
-    diagnostics text and `screenshot_png` the page as the browser saw it, to
-    tell a visible captcha / error message apart from a silent refusal."""
-    if not all([SMTP_HOST, SMTP_USER, SMTP_PASSWORD, EMAIL_TO]):
-        log.error(
-            "SMTP configuration is incomplete; cannot send email. "
-            "Required env vars: SMTP_HOST, SMTP_USER, SMTP_PASSWORD, EMAIL_TO."
-        )
-        return False
-
-    msg = MIMEMultipart()
-    msg["From"] = EMAIL_FROM
-    msg["To"] = EMAIL_TO
-    msg["Subject"] = "Swaper : connexion refusée"
-    msg.attach(MIMEText(details, "plain"))
-    if screenshot_png:
-        image = MIMEImage(screenshot_png, _subtype="png")
-        image.add_header("Content-Disposition", "attachment", filename="swaper_login_failure.png")
-        msg.attach(image)
-
-    try:
-        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
-            server.starttls()
-            server.login(SMTP_USER, SMTP_PASSWORD)
-            server.sendmail(EMAIL_FROM, [EMAIL_TO], msg.as_string())
-        log.info("Swaper login failure email sent to %s.", EMAIL_TO)
-        return True
-    except Exception:
-        log.exception("Failed to send Swaper login failure email.")
         return False
 
 
@@ -950,10 +918,9 @@ def send_plateformes_changes_email(added: list, removed: list, modified: list) -
     _send_plain_email(subject, "\n".join(body_lines), "Plateformes changes")
 
 
-def send_plateformes_sync_issues_email(issues: list, error: str | None = None) -> bool:
+def send_plateformes_sync_issues_email(issues: list, error: str | None = None) -> None:
     """Sent by scripts/sync_plateformes.py when the site data is inconsistent
-    (country mismatch, unmatched regulation entries...) or when the sync crashes.
-    True if the email was sent."""
+    (country mismatch, unmatched regulation entries...) or when the sync crashes."""
     if error:
         subject = "[Plateformes][ERREUR] Échec de la synchronisation des plateformes"
     else:
@@ -964,7 +931,7 @@ def send_plateformes_sync_issues_email(issues: list, error: str | None = None) -
     if issues:
         body_lines.append("Anomalies relevées sur liberte-financiere.net :")
         body_lines += [f"- {i}" for i in issues]
-    return _send_plain_email(subject, "\n".join(body_lines), "Plateformes sync issues")
+    _send_plain_email(subject, "\n".join(body_lines), "Plateformes sync issues")
 
 
 def send_risque_pays_changes_email(added: list, removed: list, modified: list) -> None:

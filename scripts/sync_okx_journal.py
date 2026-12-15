@@ -13,6 +13,9 @@ Opérations importées (clé API OKX en lecture seule) :
   BETH <-> ETH est le même actif pour le journal : aucune ligne (le rachat du Earn est neutre) ;
 - Retraits de crypto : ligne "Ajustement" (quantité retirée + frais réseau) pour garder la feuille
   alignée sur le solde OKX. Dépôts et virements en euros ne sont pas des opérations du journal.
+- Dashboard : la ligne "OKX en-cours" du tableau "ALL" du "Dashboard <année en cours>" reçoit le solde
+  en euros restant chez OKX (les achats de crypto en sortent, ils sont comptés par "Cryptomonaie").
+  Si la feuille de l'année n'existe pas encore, rien n'est écrit.
 
 Les actifs suivis sont ceux qui ont des colonnes "Qté <actif>" dans la feuille. Une opération sur un actif
 sans colonnes n'est pas écrite (elle fausserait les quantités) : elle est listée dans le journal et le script
@@ -21,7 +24,10 @@ se termine en erreur, une fois les autres opérations écrites.
 Chaque ligne est insérée à la bonne place chronologique, comme l'écran "Journaux" de la web app
 (JournalForm.js) : seules les colonnes de saisie A:J sont décalées, les formules des colonnes de
 droite sont pré-remplies sur toute la hauteur de la feuille. La valeur en € est la quantité
-multipliée par la clôture quotidienne OKX de la paire <actif>-EUR.
+multipliée par le cours OKX de la paire <actif>-EUR à la minute de l'opération (clôture de la bougie
+d'une minute ; swaps, intérêts Earn, et chaque crédit de staking), avec repli sur la clôture
+quotidienne si aucune bougie récente n'existe. Exception : un bonus reprend la valeur du premier bonus
+du journal de même actif et même quantité (OKX affiche toujours la même valeur en € pour un bonus de dépôt).
 
 Idempotent : chaque ligne créée porte un marqueur "[OKX:...]" dans le commentaire ; les lignes
 saisies à la main sont reconnues par (date, type, actif reçu, quantité reçue).
@@ -46,6 +52,8 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from gspread.utils import rowcol_to_a1
 
 from scripts.journal_crypto_assets import ensure_asset
 from shared.google_sheet import (SPREADSHEET_ID, _call_with_retry, find_cell_by_value, get_latest_dashboard_worksheet,
@@ -171,6 +179,7 @@ class PriceBook:
         self.client = client
         self.since_ms = int(datetime.combine(since - timedelta(days=7), datetime.min.time(), timezone.utc).timestamp() * 1000)
         self._closes: dict = {}
+        self._minute_closes: dict = {}
 
     def _load(self, ccy: str, quotes: tuple):
         if ccy not in self._closes:
@@ -198,6 +207,20 @@ class PriceBook:
                 return Decimal(str(close)) * self.eur(quote, day)
         raise OkxError(f"Cours {ccy}-{quote} introuvable pour le {day.isoformat()}")
 
+    def eur_at(self, ccy: str, ts_ms: int) -> Decimal:
+        """Cours en euros à la minute de `ts_ms` ; repli sur la clôture du jour si aucune bougie récente n'existe."""
+        if ccy == "EUR":
+            return Decimal(1)
+        day = to_day(ts_ms)
+        quote, _ = self._load(ccy, self.QUOTES if ccy not in ("USDC", "USDT") else ("EUR",))
+        key = (f"{ccy}-{quote}", ts_ms // 60_000)
+        if key not in self._minute_closes:
+            self._minute_closes[key] = self.client.minute_close(key[0], ts_ms)
+        close = self._minute_closes[key]
+        if close is None:
+            return self.eur(ccy, day)
+        return Decimal(str(close)) * self.eur_at(quote, ts_ms)
+
 
 def collect_bonus(client: OkxClient, prices: PriceBook, assets: Assets, since_ms: int, journal: list) -> list:
     bills = client.get_all("/api/v5/asset/bills-history", {"type": BONUS_BILL_TYPE, "begin": str(since_ms)})
@@ -212,14 +235,28 @@ def collect_bonus(client: OkxClient, prices: PriceBook, assets: Assets, since_ms
             continue
 
         day = to_day(bill["ts"])
+        reference = reference_bonus_value(journal, ccy, amount)
+        if reference is not None:
+            value, basis = reference, "valeur affichée par OKX, identique aux bonus précédents de même quantité"
+        else:
+            value, basis = number(amount * prices.eur_at(ccy, int(bill["ts"])), 2), f"quantité × cours {ccy}/EUR OKX à la minute du versement"
         operations.append(Operation(
             day=day, ts=int(bill["ts"]), type="Bonus", cede="", qte_out=None, recu=ccy, qte_in=number(amount),
-            montant=number(amount * prices.eur(ccy, day), 2), frais=None,
-            comment=f"Bonus OKX — valeur = quantité × cours {ccy}/EUR OKX du jour", tag=f"bill:{bill['billId']}",
+            montant=value, frais=None,
+            comment=f"Bonus OKX — {basis}", tag=f"bill:{bill['billId']}",
             capital_ref=last_capital_reference(journal, ccy),
         ))
 
     return operations
+
+
+def reference_bonus_value(journal: list, ccy: str, amount: Decimal):
+    """Valeur du premier bonus du journal pour le même actif et la même quantité (OKX affiche toujours la même valeur en €)."""
+    for row in journal:
+        if (row[COL_TYPE] == "Bonus" and row[COL_RECU] == ccy and isinstance(row[COL_QTE_IN], (int, float))
+                and isinstance(row[COL_MONTANT], (int, float)) and round(row[COL_QTE_IN], 6) == round(float(amount), 6)):
+            return row[COL_MONTANT]
+    return None
 
 
 def last_capital_reference(journal: list, ccy: str):
@@ -262,6 +299,7 @@ def collect_staking(client: OkxClient, prices: PriceBook, assets: Assets, since_
 
     for ccy, ts, amount in staking_credits(client, assets, since_ms):
         asset = assets.canonical(ccy)
+        day = to_day(ts)
         if amount <= 0 or not assets.accepts(asset, f"Intérêt de staking {ccy} du {day.isoformat()}"):
             continue
         month = months[(day.year, day.month, asset)]
@@ -327,8 +365,8 @@ def collect_earn_interest(client: OkxClient, prices: PriceBook, assets: Assets, 
                 continue
             operations.append(Operation(
                 day=day, ts=cycle["ts"], type="Intérêt", cede="", qte_out=None, recu=asset, qte_in=number(interest),
-                montant=number(interest * prices.eur(asset, day), 2), frais=None,
-                comment=f"Intérêt Simple Earn OKX {ccy} — rachat moins souscriptions, date = rachat, valeur = quantité × cours {asset}/EUR du jour",
+                montant=number(interest * prices.eur_at(asset, cycle["ts"]), 2), frais=None,
+                comment=f"Intérêt Simple Earn OKX {ccy} — rachat moins souscriptions, date = rachat, valeur = quantité × cours {asset}/EUR à la minute du rachat",
                 tag=f"earn:{ccy}:{cycle['bill']}",
             ))
 
@@ -356,11 +394,11 @@ def exchange_operation(prices: PriceBook, assets: Assets, tag: str, ts: int, sen
     else:
         kind = "Swap"
         try:
-            value = sent_qty * prices.eur(sent, day)
+            value = sent_qty * prices.eur_at(sent, ts)
         except OkxError:  # pas de marché <actif>-EUR : on valorise l'autre jambe
-            value = received_qty * prices.eur(received, day)
+            value = received_qty * prices.eur_at(received, ts)
 
-    fees_eur = sum(quantity * prices.eur(assets.canonical(ccy), day) for ccy, quantity in fees.items())
+    fees_eur = sum(quantity * prices.eur_at(assets.canonical(ccy), ts) for ccy, quantity in fees.items())
     if kind == "Swap":
         note = f"{sent} → {received} (pas de fait générateur)" + (f" ; {note}" if note else "")
 
@@ -533,7 +571,7 @@ def add_missing_assets(worksheet, prices: PriceBook, assets: Assets, now_ms: int
     """Ajoute à la feuille les actifs inconnus rencontrés chez OKX ; retourne la feuille rafraîchie."""
     for asset in sorted(assets.missing):
         try:
-            price = number(prices.eur(asset, today), 5)
+            price = number(prices.eur_at(asset, now_ms), 5)
         except OkxError:
             price = 0  # le cours sera renseigné par la mise à jour des cours de la web app
             issues.append(f"Aucun cours EUR/USDC/USDT OKX pour {asset} : cours à 0 en attendant la mise à jour des cours "

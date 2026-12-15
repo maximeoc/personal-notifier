@@ -250,7 +250,7 @@ import pyotp
 from dotenv import load_dotenv
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
-from shared.notifier import send_swaper_investment_summary_email, send_swaper_login_failure_email
+from shared.notifier import send_swaper_investment_summary_email
 from shared.state import load_state, save_state
 from shared.cron_schedule import ensure_schedule_interval, apply_startup_jitter
 from shared.google_sheet import get_geo_platform_snapshot
@@ -265,8 +265,6 @@ from shared.browser_stealth import (
 
 DEFAULT_STATE = {
     "missing_loans": {},
-    # loan id -> epoch seconds of the last failed attempt (see _active_failed_loans()).
-    "failed_loans": {},
 }
 
 load_dotenv()
@@ -292,16 +290,6 @@ MIN_INVESTMENT_AMOUNT = float(os.environ.get("MIN_INVESTMENT_AMOUNT", "10"))
 # "dry" (selected through the workflow's manual-run "mode" input) plans the
 # investments but buys nothing; scheduled runs are always "live".
 DRY_RUN = os.environ.get("SWAPER_BOT_MODE", "live").strip().lower() == "dry"
-
-# A loan whose purchase failed (modal never confirmed, exception on the click...) is left alone for this
-# long. Without it, a loan Swaper refuses to confirm stays in the list and is retried - with a failure
-# email each time - on every run, i.e. every couple of minutes while the balance is sufficient.
-FAILED_LOAN_COOLDOWN_SECONDS = float(os.environ.get("SWAPER_FAILED_LOAN_COOLDOWN_MINUTES", "360")) * 60
-
-# Swaper answers `false` to is-manual-investment-approved when the ACCOUNT isn't (or is no longer) allowed to
-# invest manually (seen 2026-11-20: Confirm stays disabled on every loan). That isn't loan-specific, so the
-# whole invest step is paused - one email per pause instead of one per run - until the account is fixed.
-APPROVAL_PAUSE_SECONDS = float(os.environ.get("SWAPER_NOT_APPROVED_PAUSE_MINUTES", "60")) * 60
 
 # Loans-listing page navigated to directly (fetch_loans() lets the real
 # Angular app fire the API call itself - see that function's docstring for
@@ -335,14 +323,7 @@ class SwaperInvalidCredentials(RuntimeError):
     """Swaper answered the login POST with
     EXCEPTION_THE_USERNAME_OR_PASSWORD_IS_INCORRECT (real GitHub Actions
     failures, 2026-11-24). login() retries it only once (see
-    LOGIN_CREDENTIALS_ATTEMPTS) to limit the risk of locking the account.
-    `diagnostics`/`screenshot` describe the page at the moment of the
-    refusal (see _capture_login_failure)."""
-
-    def __init__(self, message: str, diagnostics: str = "", screenshot: bytes | None = None):
-        super().__init__(message)
-        self.diagnostics = diagnostics
-        self.screenshot = screenshot
+    LOGIN_CREDENTIALS_ATTEMPTS) to limit the risk of locking the account."""
 
 
 class SwaperMaintenanceMode(RuntimeError):
@@ -495,52 +476,6 @@ def _type_with_retry(page, selector: str, text: str, attempts: int = 3) -> None:
     raise last_exc
 
 
-def _capture_login_failure(page, response_body: str) -> tuple:
-    """Best-effort snapshot of what the browser shows right after Swaper
-    refused the login: (diagnostics text, PNG screenshot or None). Each part
-    is independent so one failing never hides the others. The password field
-    is masked on the page, so the screenshot never shows it."""
-    try:
-        page_text = " ".join(page.locator("body").inner_text(timeout=2000).split())[:1500]
-    except Exception:
-        page_text = "<unavailable>"
-    try:
-        user_agent = page.evaluate("() => navigator.userAgent")
-    except Exception:
-        user_agent = "<unavailable>"
-    try:
-        recaptcha_frames = [frame.url[:120] for frame in page.frames if "recaptcha" in frame.url]
-    except Exception:
-        recaptcha_frames = ["<unavailable>"]
-    try:
-        # Runner egress IP, to compare refused vs accepted runners.
-        import requests
-        egress_ip = requests.get("https://api.ipify.org", timeout=5).text.strip()
-    except Exception:
-        egress_ip = "<unavailable>"
-    try:
-        screenshot = page.screenshot(type="png", timeout=5000)
-    except Exception:
-        screenshot = None
-
-    run_url = ""
-    if os.environ.get("GITHUB_RUN_ID"):
-        run_url = (
-            f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/"
-            f"{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
-        )
-    diagnostics = "\n".join([
-        f"Response body: {response_body}",
-        f"URL: {page.url}",
-        f"Egress IP: {egress_ip}",
-        f"User-Agent: {user_agent}",
-        f"reCAPTCHA frames ({len(recaptcha_frames)}): {recaptcha_frames}",
-        f"Page text: {page_text}",
-        f"Run: {run_url or '<local>'}",
-    ])
-    return diagnostics, screenshot
-
-
 def login(page) -> None:
     """Log in to Swaper, retrying the whole attempt (with cookies cleared)
     when the page silently stays on /login: real GitHub Actions failures,
@@ -559,17 +494,13 @@ def login(page) -> None:
                 raise
             log.warning("Login attempt %d/%d failed, retrying from a clean session.", timeouts, LOGIN_ATTEMPTS)
             pause = (5.0, 10.0)
-        except SwaperInvalidCredentials as exc:
+        except SwaperInvalidCredentials:
             # Swaper also returns this for the same, known-good credentials
             # when its reCAPTCHA scores a GitHub runner badly (real runs,
             # 2026-11-28: same secrets failed, then passed minutes later), so
             # retry once after a longer pause instead of failing immediately.
             rejections += 1
             if rejections >= LOGIN_CREDENTIALS_ATTEMPTS:
-                send_swaper_login_failure_email(
-                    f"{exc}\n\n{exc.diagnostics}\n\nAttempts: {rejections}/{LOGIN_CREDENTIALS_ATTEMPTS}",
-                    exc.screenshot,
-                )
                 raise
             log.warning(
                 "Swaper rejected the credentials (attempt %d/%d), retrying once from a clean session.",
@@ -669,11 +600,9 @@ def _login_attempt(page) -> None:
 
         page.wait_for_timeout(3000)
         if credentials_rejected:
-            diagnostics, screenshot = _capture_login_failure(page, credentials_rejected[-1])
             raise SwaperInvalidCredentials(
                 "Swaper rejected the credentials (EXCEPTION_THE_USERNAME_OR_PASSWORD_IS_INCORRECT) - "
-                "update the SWAPER_EMAIL/SWAPER_PASSWORD secrets.",
-                diagnostics, screenshot,
+                "update the SWAPER_EMAIL/SWAPER_PASSWORD secrets."
             )
 
         handle_two_factor(page)
@@ -1006,33 +935,6 @@ def _extract_balance_from_attempts(attempts: list):
     return None
 
 
-def _manual_approval(captured_api_calls: list, start: int):
-    """Swaper's answer to `GET .../is-manual-investment-approved` among the calls captured since index `start`:
-    True / False, or None if it hasn't been seen (yet). `false` leaves the modal's Confirm button disabled."""
-    for call in reversed(captured_api_calls[start:]):
-        if call.get("method") == "GET" and "is-manual-investment-approved" in (call.get("url") or ""):
-            body = str(call.get("body") or "").strip().lower()
-            if body in ("true", "false"):
-                return body == "true"
-    return None
-
-
-def _approval_paused(state: dict) -> bool:
-    """True while the account-level "manual investment not approved" pause is running (see run())."""
-    paused_at = state.get("approval_paused_at")
-    return bool(paused_at) and time.time() - paused_at < APPROVAL_PAUSE_SECONDS
-
-
-def _active_failed_loans(state: dict) -> set:
-    """Ids of the loans still in their cooldown after a failed purchase; expired entries are dropped from
-    `state["failed_loans"]` (persisted with the rest of the state at the end of the run)."""
-    failed = state.setdefault("failed_loans", {})
-    now = time.time()
-    for loan_id in [i for i, at in failed.items() if now - at >= FAILED_LOAN_COOLDOWN_SECONDS]:
-        del failed[loan_id]
-    return set(failed)
-
-
 def _invest_available_loans(page, loans: list, shares: dict, captured_api_calls: list, groups: list = None) -> list:
     """See `_invest_loans_via_ui()`. `groups` keeps the originator filter
     applied to the SPA's list refreshes that follow every buy."""
@@ -1099,7 +1001,6 @@ def _invest_loans_via_ui(page, loans: list, shares: dict, captured_api_calls: li
         row = row.first
 
         log.info("Investing %.2f EUR into loan %s (REAL money, real click).", amount, loan_label)
-        calls_before_click = len(captured_api_calls)
         try:
             amount_input = row.locator(".field.currency input").first
             amount_input.click()
@@ -1143,30 +1044,6 @@ def _invest_loans_via_ui(page, loans: list, shares: dict, captured_api_calls: li
             row_html_after_click = row.evaluate("el => el.outerHTML")
         except Exception:
             pass
-
-        if modal_html:
-            # The modal's Confirm button exists right away but stays disabled until Swaper's approval check
-            # answers; on `false` it never enables, so don't wait for a click that cannot succeed.
-            approved = None
-            for _ in range(20):
-                approved = _manual_approval(captured_api_calls, calls_before_click)
-                if approved is not None:
-                    break
-                page.wait_for_timeout(500)
-            if approved is False:
-                log.warning("Swaper says manual investing is not approved for this account (loan %s) - not confirming.", loan_label)
-                attempts.append({
-                    "loan_id": loan_id,
-                    "loan_number": loan.get("number"),
-                    "amount": amount,
-                    "rate": loan.get("interestRatePerYear"),
-                    "modal_html": modal_html,
-                    "row_html_after_click": row_html_after_click,
-                    "confirmed": False,
-                    "not_approved": True,
-                    "confirm_api_calls": captured_api_calls[calls_before_click:],
-                })
-                break
 
         confirmed = False
         confirm_api_calls = []
@@ -1259,8 +1136,7 @@ def run(headless: bool = True) -> None:
     captured_api_calls = []
     investment_attempts = []
     min_interest_rate = 0
-    country_threshold_percentage = None
-    country_status = {}
+    country_cap_label = None
     country_blocked_originators = []
     originator_cap_status = {}
     originator_cap_blocked = []
@@ -1360,7 +1236,7 @@ def run(headless: bool = True) -> None:
                 # checked against its own originator's min/max rate when the
                 # investment plan is computed.
                 min_interest_rate = (config.lowest_min_rate() or 0) if config else 0
-                country_threshold_percentage = config.country_max_pct if config else None
+                country_cap_label = config.country_cap_label() if config else None
 
                 geo_snapshot = None
                 if config:
@@ -1387,9 +1263,9 @@ def run(headless: bool = True) -> None:
                 )
                 if tracker:
                     log.info(
-                        "Caps (%% of total budget %.2f EUR): country=%s%%, originators=%s ; already invested per country: %s",
-                        tracker.total_budget, country_threshold_percentage,
-                        {n: l.max_loan_pct for n, l in config.loans.items() if l.active and l.max_loan_pct is not None},
+                        "Caps (%% of total budget %.2f EUR, or fixed amount): country=%s, originators=%s ; already invested per country: %s",
+                        tracker.total_budget, country_cap_label,
+                        {n: l.cap_label() for n, l in config.loans.items() if l.active and l.has_cap},
                         tracker.country_invested,
                     )
 
@@ -1483,11 +1359,6 @@ def run(headless: bool = True) -> None:
                                 "the actual auto-invest step.",
                                 budget_now, balance_now, config.keep_uninvested, MIN_INVESTMENT_AMOUNT,
                             )
-                        elif _approval_paused(state):
-                            log.info(
-                                "Swaper refused manual investing on a recent run (is-manual-investment-approved = false) - "
-                                "invest step paused until %d min after that run.", APPROVAL_PAUSE_SECONDS // 60,
-                            )
                         else:
                             # Per-country / per-originator caps ("Pourcentage max du
                             # solde par pays" / "par loan", relative to balance +
@@ -1498,8 +1369,8 @@ def run(headless: bool = True) -> None:
                                 country = tracker.country_of(name)
                                 if tracker.country_room(country) <= 0:
                                     log.info(
-                                        "Originator %r (country %r) is blocked this run: already at/above the %s%% country cap.",
-                                        name, country, country_threshold_percentage,
+                                        "Originator %r (country %r) is blocked this run: already at/above the %s country cap.",
+                                        name, country, country_cap_label,
                                     )
                                     if name not in country_blocked_originators:
                                         country_blocked_originators.append(name)
@@ -1518,7 +1389,6 @@ def run(headless: bool = True) -> None:
                             # else, or a new one can appear, within seconds).
                             candidates = []
                             loans_by_name = {}
-                            cooling_down = _active_failed_loans(state)
                             for name in _available_originators_in_order(originator_loans):
                                 try:
                                     refreshed_payload = _with_relogin_retry(
@@ -1530,13 +1400,6 @@ def run(headless: bool = True) -> None:
                                 current_loans = _filter_loans_by_min_interest_rate(
                                     extract_loans(refreshed_payload), min_interest_rate
                                 )
-                                for loan in current_loans:
-                                    if str(loan.get("id")) in cooling_down:
-                                        log.info(
-                                            "Loan %s (%r) failed on a previous run - paused for %d min, skipping it.",
-                                            loan.get("number") or loan.get("id"), name, FAILED_LOAN_COOLDOWN_SECONDS // 60,
-                                        )
-                                current_loans = [l for l in current_loans if str(l.get("id")) not in cooling_down]
                                 if not current_loans:
                                     log.info("Originator %r no longer has any loan available right before investing - skipping.", name)
                                     continue
@@ -1545,8 +1408,14 @@ def run(headless: bool = True) -> None:
                                     loan_id = loan.get("id")
                                     if loan_id is None:
                                         continue
+                                    # "amount" is the whole loan (e.g. 1000 EUR); the part
+                                    # actually still buyable is "totalSellSharesAmount" -
+                                    # Swaper silently truncates a bigger buy to it.
+                                    shares_for_sale = loan.get("totalSellSharesAmount")
                                     try:
-                                        available = float(loan.get("amount") or 0)
+                                        available = float(
+                                            shares_for_sale if shares_for_sale is not None else loan.get("amount") or 0
+                                        )
                                     except (TypeError, ValueError):
                                         available = 0.0
                                     try:
@@ -1558,7 +1427,10 @@ def run(headless: bool = True) -> None:
                             # One allocation across ALL candidate loans: per-originator
                             # rate bounds, min/max amount, caps and the "Répartition
                             # équivalente" flag (see shared/robot_config.py).
-                            plan = plan_allocations(candidates, tracker, budget_now, MIN_INVESTMENT_AMOUNT)
+                            plan = plan_allocations(
+                                candidates, tracker, budget_now, MIN_INVESTMENT_AMOUNT,
+                                min_remaining=MIN_INVESTMENT_AMOUNT,
+                            )
                             log.info("Investment plan (loan id -> EUR): %s", plan)
                             shares_by_name = {}
                             for candidate in candidates:
@@ -1584,19 +1456,9 @@ def run(headless: bool = True) -> None:
                                     # Caps are updated after every attempt that
                                     # wasn't an outright error, so later investments
                                     # in the same run see them.
-                                    if not attempt.get("error") and not attempt.get("not_approved"):
+                                    if not attempt.get("error"):
                                         tracker.add(name, attempt.get("amount") or 0.0)
-                                    if not attempt.get("confirmed"):
-                                        state.setdefault("failed_loans", {})[str(attempt.get("loan_id"))] = time.time()
                                 pass_attempts.extend(attempts)
-                                if any(a.get("not_approved") for a in attempts):
-                                    # Account-level refusal: no point trying the other originators, nor the next runs.
-                                    state["approval_paused_at"] = time.time()
-                                    log.warning(
-                                        "Manual investing not approved by Swaper - investing paused for %d min.",
-                                        APPROVAL_PAUSE_SECONDS // 60,
-                                    )
-                                    break
 
                         investment_attempts.extend(pass_attempts)
 

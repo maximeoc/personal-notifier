@@ -3,9 +3,6 @@ venv/
 __pycache__/
 *.pyc
 .env
-portfolio_imports/
-portfolio/sheet_metals.py
-portfolio/backfill_history.py
 error_screenshot.png
 swaper_storage_state.json
 swaper_state.json
@@ -19,10 +16,6 @@ lendermarket_diversification_storage_state.json
 afranga_diversification_storage_state.json
 bricks_diversification_storage_state.json
 
-Appsscripts/
-Appscripts_Ugo/
-Appsscripts_backup/
-
 # Catch-all: any current/future *_storage_state.json / *_state.json file
 # (session cookies / seen-loan-ID state) should never be committed.
 *_storage_state.json
@@ -31,10 +24,6 @@ loanch_diversification_storage_state.json
 monefit_diversification_storage_state.json
 bienpreter_diversification_storage_state.json
 swaper_diversification_storage_state.json
-
-# Trade Republic scraper secrets/exports
-trade_republic_scraper/config.ini
-trade_republic_scraper/out/
 
 to_ignore
 portfolio_logs/
