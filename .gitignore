@@ -27,3 +27,11 @@ swaper_diversification_storage_state.json
 
 to_ignore
 portfolio_logs/
+
+# Local Apps Script copies and personal portfolio data / credentials
+Appscripts_Ugo/
+Appsscripts/
+Appsscripts_backup/
+portfolio_imports/
+portfolio/backfill_history.py
+portfolio/sheet_metals.py
