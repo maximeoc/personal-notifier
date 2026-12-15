@@ -864,37 +864,23 @@ def _send_plain_email(subject: str, body: str, label: str) -> bool:
         return False
 
 
-def send_swaper_login_failure_email(details: str, screenshot_png: bytes | None = None) -> bool:
-    """Sent when Swaper keeps rejecting the login: `details` is the page
-    diagnostics text and `screenshot_png` the page as the browser saw it, to
-    tell a visible captcha / error message apart from a silent refusal."""
-    if not all([SMTP_HOST, SMTP_USER, SMTP_PASSWORD, EMAIL_TO]):
-        log.error(
-            "SMTP configuration is incomplete; cannot send email. "
-            "Required env vars: SMTP_HOST, SMTP_USER, SMTP_PASSWORD, EMAIL_TO."
-        )
-        return False
-
-    msg = MIMEMultipart()
-    msg["From"] = EMAIL_FROM
-    msg["To"] = EMAIL_TO
-    msg["Subject"] = "Swaper : connexion refusée"
-    msg.attach(MIMEText(details, "plain"))
-    if screenshot_png:
-        image = MIMEImage(screenshot_png, _subtype="png")
-        image.add_header("Content-Disposition", "attachment", filename="swaper_login_failure.png")
-        msg.attach(image)
-
-    try:
-        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
-            server.starttls()
-            server.login(SMTP_USER, SMTP_PASSWORD)
-            server.sendmail(EMAIL_FROM, [EMAIL_TO], msg.as_string())
-        log.info("Swaper login failure email sent to %s.", EMAIL_TO)
-        return True
-    except Exception:
-        log.exception("Failed to send Swaper login failure email.")
-        return False
+def send_okx_sync_email(issues: list, notices: list | None = None, error: str | None = None) -> bool:
+    """Sent by scripts/sync_okx_journal.py : crash (error), anything it could not import or classify (issues),
+    or what it created on its own in the "Journal crypto" sheet (notices). True if the email was sent."""
+    if error:
+        subject = "[OKX][ERREUR] Échec de la synchronisation du Journal crypto"
+    elif issues:
+        subject = f"[OKX][ALERTE] {len(issues)} point(s) à traiter dans la synchronisation du Journal crypto"
+    else:
+        subject = f"[OKX] {len(notices or [])} ajout(s) automatique(s) dans le Journal crypto"
+    body_lines = []
+    if error:
+        body_lines += ["La synchronisation a échoué :", error, ""]
+    if issues:
+        body_lines += ["À traiter :", *[f"- {i}" for i in issues], ""]
+    if notices:
+        body_lines += ["Créé automatiquement :", *[f"- {n}" for n in notices]]
+    return _send_plain_email(subject, "\n".join(body_lines), "OKX sync")
 
 
 def send_site_novelties_email(site: str, novelties: list, domain: str = "liberte-financiere.net") -> bool:

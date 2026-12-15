@@ -37,3 +37,4 @@ trade_republic_scraper/config.ini
 trade_republic_scraper/out/
 
 to_ignore
+portfolio_logs/
