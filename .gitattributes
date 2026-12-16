@@ -1,0 +1,4 @@
+# Store every text file with LF line endings, whatever the OS or the
+# core.autocrlf setting of the machine that commits. Binary files are
+# detected automatically and left untouched.
+* text=auto eol=lf
