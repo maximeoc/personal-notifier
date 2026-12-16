@@ -35,7 +35,8 @@ import gspread
 import requests
 from gspread.utils import rowcol_to_a1
 
-from scripts.site_drift import PREFIX, new_keys, new_values, notify_novelties, split_novelties
+from scripts.site_drift import (PREFIX, clear_failures, new_keys, new_values, notify_novelties, report_anomalies,
+                                report_failure, split_novelties)
 from scripts.sync_bilans_financiers import (COUNTRY_NAMES_FR, HEADERS_HTTP, PAGE_URL as BILANS_URL, norm,
                                             fetch_reference_data)
 from shared.google_sheet import _call_with_retry, get_worksheet_by_name
@@ -739,11 +740,15 @@ def write_table(title: str, rows: list[list[str]]) -> None:
 def run() -> None:
     try:
         sync()
-    except Exception:
+    except Exception as exc:
         log.exception("Échec de la synchronisation des plateformes.")
         if not DRY_RUN:
-            send_plateformes_sync_issues_email([], error=traceback.format_exc())
+            error = traceback.format_exc()
+            if report_failure(DRIFT_STATE_FILE, exc, lambda: send_plateformes_sync_issues_email([], error=error)):
+                return
         raise
+    if not DRY_RUN:
+        clear_failures(DRIFT_STATE_FILE)
 
 
 def sync() -> None:
@@ -805,8 +810,7 @@ def sync() -> None:
     issues += dropped_columns(existing)
     for issue in issues + novelties:
         log.warning(issue)
-    if issues:
-        send_plateformes_sync_issues_email(issues)
+    report_anomalies(DRIFT_STATE_FILE, issues, send_plateformes_sync_issues_email)
     notify_novelties("Plateformes", novelties, DRIFT_STATE_FILE)
     existing_rows = len(existing)
     total_rows = max(len(grid), existing_rows)

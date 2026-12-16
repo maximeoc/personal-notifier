@@ -146,7 +146,9 @@ def _swaper_failure_reason(attempt: dict) -> str:
     if attempt.get("error"):
         return "exception pendant la saisie du montant ou le clic sur « + »"
     if attempt.get("not_approved"):
-        return "investissement non approuvé par Swaper"
+        return ("investissement non approuvé par Swaper (is-manual-investment-approved = false) : "
+                "se connecter à Swaper et cocher « I accept the terms of Assignment Agreements » "
+                "dans le modal d'achat d'un prêt ; bot en pause")
     if not attempt.get("modal_html"):
         return "aucun modal de confirmation détecté après le clic sur « + »"
     if not attempt.get("confirmed"):
@@ -800,15 +802,16 @@ def send_new_bilans_email(new_bilans: list) -> None:
         log.exception("Failed to send new bilans email.")
 
 
-def send_bilans_sync_issues_email(issues: list, error: str | None = None) -> None:
+def send_bilans_sync_issues_email(issues: list, error: str | None = None) -> bool:
     """Sent by scripts/sync_bilans_financiers.py when a platform/company of the
-    "notes bilans" sheet cannot be found on the site, or when the sync crashes."""
+    "notes bilans" sheet cannot be found on the site, or when the sync crashes.
+    True if the email was sent."""
     if not all([SMTP_HOST, SMTP_USER, SMTP_PASSWORD, EMAIL_TO]):
         log.error(
             "SMTP configuration is incomplete; cannot send email. "
             "Required env vars: SMTP_HOST, SMTP_USER, SMTP_PASSWORD, EMAIL_TO."
         )
-        return
+        return False
 
     if error:
         subject = "[Bilans][ERREUR] Échec de la synchronisation des bilans financiers"
@@ -834,8 +837,10 @@ def send_bilans_sync_issues_email(issues: list, error: str | None = None) -> Non
             server.login(SMTP_USER, SMTP_PASSWORD)
             server.sendmail(EMAIL_FROM, [EMAIL_TO], msg.as_string())
         log.info("Bilans sync issues email sent to %s.", EMAIL_TO)
+        return True
     except Exception:
         log.exception("Failed to send bilans sync issues email.")
+        return False
 
 
 def _send_plain_email(subject: str, body: str, label: str) -> bool:
@@ -918,9 +923,10 @@ def send_plateformes_changes_email(added: list, removed: list, modified: list) -
     _send_plain_email(subject, "\n".join(body_lines), "Plateformes changes")
 
 
-def send_plateformes_sync_issues_email(issues: list, error: str | None = None) -> None:
+def send_plateformes_sync_issues_email(issues: list, error: str | None = None) -> bool:
     """Sent by scripts/sync_plateformes.py when the site data is inconsistent
-    (country mismatch, unmatched regulation entries...) or when the sync crashes."""
+    (country mismatch, unmatched regulation entries...) or when the sync crashes.
+    True if the email was sent."""
     if error:
         subject = "[Plateformes][ERREUR] Échec de la synchronisation des plateformes"
     else:
@@ -931,7 +937,7 @@ def send_plateformes_sync_issues_email(issues: list, error: str | None = None) -
     if issues:
         body_lines.append("Anomalies relevées sur liberte-financiere.net :")
         body_lines += [f"- {i}" for i in issues]
-    _send_plain_email(subject, "\n".join(body_lines), "Plateformes sync issues")
+    return _send_plain_email(subject, "\n".join(body_lines), "Plateformes sync issues")
 
 
 def send_risque_pays_changes_email(added: list, removed: list, modified: list) -> None:

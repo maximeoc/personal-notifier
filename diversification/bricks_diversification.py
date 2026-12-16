@@ -227,6 +227,7 @@ except ModuleNotFoundError:
 from shared.rate_sheet import fill_rate_amounts
 from shared.remaining_duration import RateWeights, overdue_months_and_days, remaining_months_and_days
 from shared.session_cache import get_or_refresh_session
+from shared.loan_durations import durations_from_json_items, record_platform_loan_durations
 from shared.state import load_state, save_state
 from shared.weighted_average import INVESTED_BALANCE_LABEL, NON_INVESTED_BALANCE_LABEL, compute_time_weighted_average
 from shared.monthly_yield_waterfall import compute_monthly_yield_shares
@@ -382,8 +383,10 @@ def fetch_current_month_revenue_totals(session: requests.Session) -> dict:
     untaxedTotal = obligationCoupons.untaxedTotal + referrals.total +
     boostedBalanceGain.total holds and obligationCoupons alone can safely
     be used as the "real" gross/net interest going forward).
-    `withholding_tax` = obligationCoupons gross - net (interest-only tax,
-    referrals/boosted-balance gains being untaxed have none to subtract).
+    `withholding_tax` = obligationCoupons untaxedTotal - taxedTotal
+    (interest-only tax, referrals/boosted-balance gains being untaxed have
+    none to subtract). Since 2026-11-12 (user's choice), gross = coupons +
+    withholding_tax and net = coupons - see the comment in the body.
     """
     month_str = get_report_now(REPORT_TIMEZONE).strftime("%Y-%m")
     log.info("Requesting Bricks revenue endpoint for %s...", month_str)
@@ -403,17 +406,26 @@ def fetch_current_month_revenue_totals(session: requests.Session) -> dict:
     log.info("Raw revenuesTotal for %s: %r", month_str, revenues_total)
 
     try:
-        gross_interest_received = round(float(obligation_coupons.get("untaxedTotal") or 0) / 100, 2)
+        coupons_untaxed = round(float(obligation_coupons.get("untaxedTotal") or 0) / 100, 2)
     except (TypeError, ValueError):
         log.warning("Could not parse obligationCoupons 'untaxedTotal' %r - defaulting to 0.0.", obligation_coupons.get("untaxedTotal"))
-        gross_interest_received = 0.0
+        coupons_untaxed = 0.0
     try:
-        net_interest_received = round(float(obligation_coupons.get("taxedTotal") or 0) / 100, 2)
+        coupons_taxed = round(float(obligation_coupons.get("taxedTotal") or 0) / 100, 2)
     except (TypeError, ValueError):
         log.warning("Could not parse obligationCoupons 'taxedTotal' %r - defaulting to 0.0.", obligation_coupons.get("taxedTotal"))
-        net_interest_received = 0.0
+        coupons_taxed = 0.0
 
-    withholding_tax = round(gross_interest_received - net_interest_received, 2)
+    # Modèle choisi par l'utilisateur (2026-11-12) : les coupons affichés par
+    # Bricks ("revenus reversés", untaxedTotal) sont considérés comme le NET,
+    # la "Fiscalité" (prélèvement à la source 31,4 %, untaxedTotal - taxedTotal)
+    # s'y AJOUTE pour former le brut. Ex. novembre 2026 : coupons 22,94 +
+    # fiscalité 5,40 = brut 28,34 ; net = 22,94 ; rien de plus à payer, donc
+    # "intérêts net après impots" = net dans la feuille. La ligne "intérêts
+    # net" de la feuille est une formule brut - prélèvements, d'où net = coupons.
+    withholding_tax = round(coupons_untaxed - coupons_taxed, 2)
+    gross_interest_received = round(coupons_untaxed + withholding_tax, 2)
+    net_interest_received = coupons_untaxed
 
     try:
         referrals_total = float((revenues_detail.get("referrals") or {}).get("total") or 0) / 100
@@ -443,9 +455,13 @@ def fetch_current_month_revenue_totals(session: requests.Session) -> dict:
     }
 
 
-def fetch_active_project_geo_amounts(session: requests.Session, all_entries: list = None) -> tuple:
+def fetch_active_project_geo_amounts(session: requests.Session, all_entries: list = None,
+                                     duration_items: list | None = None) -> tuple:
     """Projets Bricks en cours sous la forme ``(project_amounts, project_statuses)`` :
     ``{nom: {pays: capital restant}}`` et ``{nom: "current"|"delay"|"default"}``.
+
+    Si ``duration_items`` (liste) est fourni, chaque projet y est ajouté sous la forme
+    ``(objet JSON du projet, capital restant)`` pour le calcul de la durée des prêts.
 
     Source : ``GET /investor/portfolio/properties`` (la page "Mes projets"), qui renvoie ``ongoing``/``refunded``
     et ``total.value`` (centimes = "Investissements en cours"). ``brickPrice`` est arrondi à l'euro près après un
@@ -482,6 +498,8 @@ def fetch_active_project_geo_amounts(session: requests.Session, all_entries: lis
             amount = round(float(project.get("brickCount") or 0) * float(project.get("brickPrice") or 0) / 100, 2)
         if not name or amount <= 0:
             continue
+        if duration_items is not None:
+            duration_items.append((project, amount))
         country = (project.get("country") or "").strip()
         countries = project_amounts.setdefault(name, {})
         countries[country] = round(countries.get(country, 0.0) + amount, 2)
@@ -1271,8 +1289,9 @@ def run() -> None:
     # Relevés LIVE (sans date) : mois courant uniquement.
     if current_month:
         project_amounts = None
+        duration_items = []
         try:
-            project_amounts, project_statuses = fetch_active_project_geo_amounts(session, all_entries)
+            project_amounts, project_statuses = fetch_active_project_geo_amounts(session, all_entries, duration_items)
             for issue in fill_bricks_project_geo_amounts(project_amounts):
                 log.warning("Bricks geographic breakdown: %s", issue)
         except Exception:
@@ -1281,6 +1300,9 @@ def run() -> None:
             fill_geographic_repartition_uninvested_amount("Bricks", balances["solde_total"])
         except Exception:
             log.exception("Failed to update Bricks' 'non investi' row.")
+        record_platform_loan_durations(
+            "Bricks", "Crowdfunding immobilier", lambda: durations_from_json_items(duration_items),
+        )
 
         # Own try/except: the "durée" tab is a secondary view, its failure
         # must not fail the whole run.

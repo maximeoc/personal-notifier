@@ -118,6 +118,7 @@ from shared.google_sheet import (
     french_country_name,
     with_countries,
 )
+from shared.loan_durations import durations_from_json_items, record_platform_loan_durations
 from shared.rate_sheet import fill_rate_amounts
 from shared.remaining_duration import RateWeights, base_term_between, base_term_from_days, overdue_months_and_days, remaining_months_and_days
 from shared.report_date import get_report_now, is_current_month
@@ -269,9 +270,28 @@ def fetch_breakdown(page) -> dict:
     """Navigate to the Open Investments page and read the "Loan Originator
     Breakdown" widget (per-originator percentages) and the "Currently
     Allocated" total invested amount. See module docstring for the
-    verified selectors."""
+    verified selectors.
+
+    With nothing invested (verified live 2026-10-19: "Currently Allocated"
+    0 EUR, no row on the invests API) the "Loan Originator Breakdown" card
+    shows ".statistics-no-data-container" ("No data available") and its
+    ".statistics-pie-bottom-container" stays empty, i.e. 0px high and never
+    "visible" - waiting for that selector timed out. That case returns
+    `{"total_invested": 0.0, "originators": []}`."""
     page.goto(OPEN_INVESTMENTS_URL, wait_until="networkidle")
-    page.wait_for_selector(".statistics-pie-bottom-container", timeout=30000)
+    # Scoped to the originator card (the page has two pie cards): either its
+    # legend rows (some investments) or its "No data available" message.
+    page.wait_for_function(
+        """
+        () => {
+            const card = Array.from(document.querySelectorAll('.statistics-pie-card'))
+                .find((c) => c.querySelector('.title') && c.querySelector('.title').textContent.includes('Loan Originator Breakdown'));
+            return !!card && (card.querySelectorAll('.statistics-legend-container').length > 0
+                || !!card.querySelector('.statistics-no-data-container'));
+        }
+        """,
+        timeout=30000,
+    )
     page.wait_for_timeout(1000)  # let the chart/legend finish rendering
 
     raw = page.evaluate(
@@ -298,7 +318,9 @@ def fetch_breakdown(page) -> dict:
                 totalInvested = amountEl ? amountEl.textContent.trim() : null;
             }
 
-            return { originators, totalInvested };
+            const noData = !!(card && card.querySelector('.statistics-no-data-container'));
+
+            return { originators, totalInvested, noData };
         }
         """
     )
@@ -313,6 +335,20 @@ def fetch_breakdown(page) -> dict:
     total_invested = _parse_amount(raw["totalInvested"])
     if total_invested is None:
         raise RuntimeError(f"Could not parse the total invested amount out of {raw['totalInvested']!r}.")
+
+    if not raw.get("originators"):
+        if not raw.get("noData"):
+            raise RuntimeError("Could not find the 'Loan Originator Breakdown' widget on the Open Investments page.")
+        # Zeros get written to the Sheet (geographic repartition), so make
+        # sure "No data available" isn't a widget that simply hasn't loaded
+        # yet: the invests API, the page's own source, must agree.
+        if total_invested > 0 or fetch_open_investments(page):
+            raise RuntimeError(
+                "The 'Loan Originator Breakdown' widget says 'No data available' but the account has open "
+                f"investments (Currently Allocated {raw['totalInvested']!r}) - page probably not fully loaded."
+            )
+        log.info("No open investment on the account (Currently Allocated 0, no data in the originator widget).")
+        return {"total_invested": 0.0, "originators": []}
 
     originators = []
     for o in raw["originators"]:
@@ -1409,13 +1445,14 @@ def run(headless: bool = True) -> None:
                 xirr_backfill_block = {}
 
         # Live-only snapshot (like the geographic repartition): needs the
-        # Playwright session, aggregated/written at the end of run().
+        # Playwright session, aggregated/written at the end of run() ('durée',
+        # 'taux' and 'durées prêts' sheets).
         open_investments = None
         if current_month:
             try:
                 open_investments = fetch_open_investments(page)
             except Exception:
-                log.exception("Failed to fetch the open investments - the 'durée' sheet will not be updated.")
+                log.exception("Failed to fetch the open investments - the 'durée' / 'durées prêts' sheets will not be updated.")
 
         # Persist cookies/local storage so the next run can skip login (and
         # 2FA) while the session remains valid.
@@ -1799,6 +1836,17 @@ def run(headless: bool = True) -> None:
                 fill_rate_amounts("Swaper", rates)
             except Exception:
                 log.exception("Failed to update the 'taux' sheet for Swaper.")
+        if open_investments is not None:
+            # "dueDate" is Swaper's maturity: exposed as "maturityDate", the
+            # key shared.loan_durations recognises. Rows with nothing
+            # outstanding (ownAmount 0, e.g. late loans already bought back)
+            # are skipped by durations_from_json_items().
+            record_platform_loan_durations(
+                "Swaper", "Crowdlending",
+                lambda: durations_from_json_items(
+                    ({**inv, "maturityDate": inv.get("dueDate")}, float(inv.get("ownAmount") or 0.0)) for inv in open_investments
+                ),
+            )
 
 
 if __name__ == "__main__":
