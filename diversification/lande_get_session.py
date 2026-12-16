@@ -66,7 +66,6 @@ the fetched data to the Sheet.
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -88,6 +87,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 log = logging.getLogger("lande_get_session")
 
 LOGIN_URL = "https://lande.finance/login"
+MANUAL_WAIT_TIMEOUT = 300  # seconds to wait for a human to finish logging in (detected automatically, no Enter needed)
 DEBUG_PORT = 9333
 CHROME_CANDIDATES = [
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -106,14 +106,10 @@ def _find_chrome() -> str:
     for path in CHROME_CANDIDATES:
         if os.path.exists(path):
             return path
-    for name in ("google-chrome", "google-chrome-stable"):
-        path = shutil.which(name)
-        if path:
-            return path
     raise RuntimeError(
-        f"Could not find Chrome in any of: {CHROME_CANDIDATES} or on PATH (google-chrome). "
+        f"Could not find chrome.exe in any of: {CHROME_CANDIDATES}. "
         "Install Google Chrome, or edit CHROME_CANDIDATES in this file "
-        "with your real Chrome path."
+        "with your real chrome.exe path."
     )
 
 
@@ -233,16 +229,28 @@ def main() -> None:
             log.info("Filling email/password automatically...")
             _submit_credentials(page)
 
+        totp_attempted = False
         if "/2fa" in page.url and LANDE_TOTP_SECRET:
             log.info("Filling 2FA code automatically...")
+            totp_attempted = True
             if not _submit_totp(page):
                 log.warning("All 3 TOTP candidates were rejected.")
 
         if "/login" in page.url or "/2fa" in page.url:
-            input(
-                f"\nStill on {page.url} - please finish logging in manually "
-                "in the browser window, THEN come back here and press Enter...\n"
-            )
+            log.warning("Still on %s - please finish logging in manually in the browser window - continuing automatically once done...", page.url)
+            deadline = time.time() + MANUAL_WAIT_TIMEOUT
+            while "/login" in page.url or "/2fa" in page.url:
+                if time.time() > deadline:
+                    log.error("Timed out waiting for the manual login to complete.")
+                    sys.exit(1)
+                # The user may reach the 2FA page late (e.g. after a slow CAPTCHA): fill the TOTP then.
+                if "/2fa" in page.url and LANDE_TOTP_SECRET and not totp_attempted:
+                    log.info("2FA page reached - filling 2FA code automatically...")
+                    totp_attempted = True
+                    if not _submit_totp(page):
+                        log.warning("All 3 TOTP candidates were rejected - please enter the code manually.")
+                    continue
+                page.wait_for_timeout(1000)
 
         raw_cookies = context.cookies()
         # Dedicated Chrome profile: quit it (closes every tab) now the cookies are read.

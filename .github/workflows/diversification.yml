@@ -19,31 +19,31 @@ on:
         type: boolean
         required: false
         default: true
-      # run_iuvo:
-      #   description: "Iuvo"
-      #   type: boolean
-      #   required: false
-      #   default: true
-      # run_afranga:
-      #   description: "Afranga"
-      #   type: boolean
-      #   required: false
-      #   default: true
-      # run_bienpreter:
-      #   description: "Bienprêter"
-      #   type: boolean
-      #   required: false
-      #   default: true
+      run_iuvo:
+        description: "Iuvo"
+        type: boolean
+        required: false
+        default: true
+      run_afranga:
+        description: "Afranga"
+        type: boolean
+        required: false
+        default: true
+      run_bienpreter:
+        description: "Bienprêter"
+        type: boolean
+        required: false
+        default: true
       run_lendermarket:
         description: "Lendermarket"
         type: boolean
         required: false
         default: true
-      # run_loanch:
-      #   description: "Loanch"
-      #   type: boolean
-      #   required: false
-      #   default: true
+      run_loanch:
+        description: "Loanch"
+        type: boolean
+        required: false
+        default: true
       run_monefit:
         description: "Monefit"
         type: boolean
@@ -54,31 +54,38 @@ on:
         type: boolean
         required: false
         default: true
-      # run_goandgrow:
-      #   description: "Go & Grow"
-      #   type: boolean
-      #   required: false
-      #   default: true
+      run_goandgrow:
+        description: "Go & Grow"
+        type: boolean
+        required: false
+        default: true
       run_bricks:
         description: "Bricks"
         type: boolean
         required: false
         default: true
-      # run_nectaro:
-      #   description: "Nectaro"
-      #   type: boolean
-      #   required: false
-      #   default: true
-      # run_debitum:
-      #   description: "Debitum"
-      #   type: boolean
-      #   required: false
-      #   default: true
+      run_nectaro:
+        description: "Nectaro"
+        type: boolean
+        required: false
+        default: true
+      run_debitum:
+        description: "Debitum"
+        type: boolean
+        required: false
+        default: true
       run_income_marketplace:
         description: "Income Marketplace"
         type: boolean
         required: false
         default: true
+      # Set the default to true to re-enable the recap email (also applies
+      # to the cron-job.org trigger, which relies on defaults).
+      send_recap_email:
+        description: "Envoyer le mail récap des montants non investis"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -340,7 +347,6 @@ jobs:
             diversification/iuvo_duration_status_state.json
             diversification/iuvo_rate_history_state.json
           key: iuvo-diversification-state-${{ github.run_id }}
-
 
   afranga:
     needs: iuvo
@@ -733,7 +739,6 @@ jobs:
           PEERBERRY_EMAIL: ${{ secrets.PEERBERRY_EMAIL }}
           PEERBERRY_PASSWORD: ${{ secrets.PEERBERRY_PASSWORD }}
           PEERBERRY_TOTP_SECRET: ${{ secrets.PEERBERRY_TOTP_SECRET }}
-          PEERBERRY_SEED_SESSION: ${{ secrets.PEERBERRY_SEED_SESSION }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
@@ -1111,7 +1116,7 @@ jobs:
 
   recap_email:
     needs: income_marketplace
-    if: always()
+    if: ${{ always() && inputs.send_recap_email }}
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository

@@ -296,7 +296,6 @@ from shared.google_sheet import (
 from shared.rate_sheet import fill_rate_amounts
 from shared.remaining_duration import RateWeights, base_term_between, overdue_months_and_days, remaining_months_and_days
 from shared.report_date import get_report_date, is_current_month
-from shared.loan_durations import durations_from_json_items, record_platform_loan_durations
 from shared.state import load_state, save_state
 from shared.weighted_average import INVESTED_BALANCE_LABEL, NON_INVESTED_BALANCE_LABEL, compute_time_weighted_average
 from shared.monthly_yield_waterfall import compute_monthly_yield_shares
@@ -459,7 +458,7 @@ def fetch_loan_originator_breakdown(session: requests.Session) -> list:
     return originators
 
 
-def fetch_bond_issuer_breakdown(session: requests.Session, duration_items: list | None = None) -> list:
+def fetch_bond_issuer_breakdown(session: requests.Session) -> list:
     """Fetch the per-bond-issuer invested EUR breakdown from the Bonds
     page's own current-investments endpoint (verified live 2026-07-29):
     `GET /webapp/api/bonds-api/v3/investments/current` -> `{"items": [
@@ -485,8 +484,6 @@ def fetch_bond_issuer_breakdown(session: requests.Session, duration_items: list 
         except (TypeError, ValueError):
             continue
         issuers.append({"originator": name, "outstanding": amount})
-        if duration_items is not None:
-            duration_items.append((item, amount))
     return issuers
 
 
@@ -1513,8 +1510,7 @@ def run(session: requests.Session | None = None) -> None:
     try:
         account_summary = fetch_account_summary(session)
         originators = fetch_loan_originator_breakdown(session)
-        duration_items = []
-        bond_issuers = fetch_bond_issuer_breakdown(session, duration_items)
+        bond_issuers = fetch_bond_issuer_breakdown(session)
         portfolio_split = fetch_portfolio_split(session)
         statement_totals = fetch_current_month_statement_totals(session)
     except Exception:
@@ -1890,10 +1886,6 @@ def run(session: requests.Session | None = None) -> None:
         )
         fill_geographic_repartition_amounts(geo_entries, platform="Mintos")
         fill_geographic_repartition_uninvested_amount("Mintos", account_summary["available"])
-        # Seules les obligations (bonds-api) exposent leur échéance : les prêts individuels ne sont pas récupérés ici.
-        record_platform_loan_durations(
-            PLATFORM_LABEL, "Crowdlending", lambda: durations_from_json_items(duration_items),
-        )
 
         # Own try/except: the "durée" tab is a secondary view, its failure
         # must not fail the whole run.

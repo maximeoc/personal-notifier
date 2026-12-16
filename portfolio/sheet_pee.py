@@ -17,11 +17,13 @@ from gspread.utils import rowcol_to_a1
 
 LEDGER = Path(__file__).resolve().parents[1] / "portfolio_imports" / "esalia" / "transactions.json"
 WORKSHEET = "dashboard 2026"
+REFERENCE_WORKSHEET = "référence CGI"  # lu par updatePEECGI (Apps Script) : B1 = valeur de la part, B2 = sa date
 YEAR = 2026
 MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
 SECTION = "PEE"
 BLOCK = "CGI"
 FUND_MARKER = "CGI"
+FUND_TITLE = "CGI PART C"  # the fund the estimate (Apps Script updatePEECGI) is anchored on
 
 
 def load_ledger(path: Path) -> tuple[dict, tuple[str, float]]:
@@ -50,6 +52,30 @@ def load_ledger(path: Path) -> tuple[dict, tuple[str, float]]:
             vl = movement["_embedded"]["support_investissement"]["valeur_liquidative"]
             latest = max(latest, (vl["date_valeur"][:10], vl["valeur_part"]["montant"]))
     return months, latest
+
+
+def latest_from_positions(directory: Path) -> tuple[str, float]:
+    """(date, unit value) of the CGI fund in the newest positions snapshot (plans_*.json), or ("", 0.0): the
+    ledger's values stop at the last contribution, the snapshot holds the current official value."""
+
+    def walk(node):
+        if isinstance(node, dict):
+            if str(node.get("titre", "")).upper() == FUND_TITLE and isinstance(node.get("valeur_liquidative"), dict):
+                yield node["valeur_liquidative"]
+            for child in node.values():
+                yield from walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                yield from walk(child)
+
+    snapshots = sorted(directory.glob("plans_*.json"))
+    if not snapshots:
+        return ("", 0.0)
+    values = [
+        (vl["date_valeur"][:10], vl["valeur_part"]["montant"])
+        for vl in walk(json.loads(snapshots[-1].read_text(encoding="utf-8")))
+    ]
+    return max(values, default=("", 0.0))
 
 
 def build_updates(grid: list[list[str]], months: dict, latest: tuple[str, float], comma: bool) -> tuple[list, list]:
@@ -114,6 +140,21 @@ def build_updates(grid: list[list[str]], months: dict, latest: tuple[str, float]
     return updates, notes
 
 
+def write_reference(spreadsheet, latest: tuple[str, float]) -> None:
+    """Latest official unit value and its date, the anchor of the Apps Script estimate (see updatePEECGI)."""
+    from gspread.exceptions import WorksheetNotFound
+
+    try:
+        reference = spreadsheet.worksheet(REFERENCE_WORKSHEET)
+    except WorksheetNotFound:
+        reference = spreadsheet.add_worksheet(REFERENCE_WORKSHEET, rows=2, cols=2)
+    reference.update(
+        range_name="A1:B2",
+        values=[["Valeur officielle de la part CGI PART C", latest[1]], ["Date de la valeur (AAAA-MM-JJ)", latest[0]]],
+        value_input_option="RAW",
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Remplit le bloc PEE CGI du Sheet depuis le ledger Esalia.")
     parser.add_argument("--dry-run", action="store_true", help="Affiche sans écrire dans le Sheet.")
@@ -125,12 +166,14 @@ def main() -> None:
     worksheet = get_worksheet_by_name(WORKSHEET)
     grid = _call_with_retry(worksheet.get_all_values)
     months, latest = load_ledger(args.ledger)
+    latest = max(latest, latest_from_positions(args.ledger.parent))
     comma = not str(getattr(worksheet.spreadsheet, "locale", "en_US")).startswith("en")
     updates, notes = build_updates(grid, months, latest, comma)
     for row, column, value, what in updates:
         print(f"{rowcol_to_a1(row, column).ljust(6)} <- {value}   ({what})")
     for note in notes:
         print("NOTE :", note)
+    print(f"Référence CGI : {latest[1]} € au {latest[0]} -> onglet '{REFERENCE_WORKSHEET}'.")
     if args.dry_run:
         print(f"{len(updates)} cellule(s) à écrire (simulation).")
         return
@@ -139,6 +182,7 @@ def main() -> None:
         [{"range": rowcol_to_a1(r, c), "values": [[v]]} for r, c, v, _ in updates],
         value_input_option="USER_ENTERED",
     )
+    _call_with_retry(write_reference, worksheet.spreadsheet, latest)
     print(f"{len(updates)} cellule(s) écrite(s) dans '{WORKSHEET}'.")
 
 

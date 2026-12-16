@@ -224,8 +224,9 @@ def login(session: requests.Session) -> str:
         log.error("Login response without access_token: status=%s shape=%s", r.status_code, shape)
         raise RuntimeError(
             f"PeerBerry login succeeded but no access_token was returned (response keys: {sorted(data)}). "
-            "Likely an e-mailed confirmation code is required: run scripts/peerberry_seed_session.py locally "
-            "and update the PEERBERRY_SEED_SESSION secret."
+            "Likely an e-mailed confirmation code is required (PeerBerry answers with an 'identifier' for a "
+            "verification flow): run `python -m diversification.peerberry_get_session` locally and update the "
+            "PEERBERRY_SEED_SESSION secret."
         )
     session.headers["Authorization"] = f"Bearer {access_token}"
     log.info("Logged in successfully.")

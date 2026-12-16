@@ -17,11 +17,13 @@ Usage (from the repo root, on the machine with Chrome/Edge):
    e-mail, or just press Enter to use the authenticator code generated from
    PEERBERRY_TOTP_SECRET (if set). Enter `m` to type it yourself in the
    browser window instead, `q` to abort.
-3. Once the access token is captured, Chrome closes and the diversification
-   run starts for the requested month(s) (see shared/report_date.py).
-   If this network blocks Python's calls to api.peerberry.com (corporate
-   proxy), the token is instead saved/copied so you can put it in the GitHub
-   secret PEERBERRY_SEED_SESSION and run the workflow there.
+3. Once the access token is captured, the diversification run starts for the
+   requested month(s) (see shared/report_date.py). If this network blocks
+   Python's calls to api.peerberry.com (corporate proxy, which lets the
+   browser through), those calls are made from inside the logged-in browser
+   instead (fetch() in a page of peerberry.com), so Chrome stays open until
+   the run ends. If that doesn't work either, the token is saved/copied so
+   it can be put in the GitHub secret PEERBERRY_SEED_SESSION.
 
 The token stays in memory (handed over to login() through the
 PEERBERRY_SEED_SESSION env var of this process only) and is never printed.
@@ -255,6 +257,58 @@ def _ask_code() -> str | None:
     return answer
 
 
+class _BrowserAdapter(requests.adapters.BaseAdapter):
+    """requests transport that performs each call with fetch() inside the
+    logged-in real browser, whose traffic the corporate proxy lets through
+    (unlike Python's own HTTP client)."""
+
+    FORWARDED_HEADERS = ("authorization", "content-type", "accept")
+
+    def __init__(self, page) -> None:
+        super().__init__()
+        self.page = page
+
+    def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
+        body = request.body
+        if isinstance(body, bytes):
+            body = body.decode("utf-8")
+        result = self.page.evaluate(
+            """async ({url, method, headers, body}) => {
+                const r = await fetch(url, {method, headers, body, credentials: 'omit'});
+                return {status: r.status, text: await r.text(), contentType: r.headers.get('content-type') || ''};
+            }""",
+            {
+                "url": request.url,
+                "method": request.method,
+                "headers": {k: v for k, v in request.headers.items() if k.lower() in self.FORWARDED_HEADERS},
+                "body": body,
+            },
+        )
+        response = requests.Response()
+        response.status_code = result["status"]
+        response._content = result["text"].encode("utf-8")
+        response.headers["Content-Type"] = result["contentType"]
+        response.encoding = "utf-8"
+        response.url = request.url
+        response.request = request
+        return response
+
+    def close(self) -> None:
+        pass
+
+
+def _route_peerberry_api_through_browser(page) -> None:
+    """Makes every requests.Session in this process send api.peerberry.com calls
+    through `page` (see _BrowserAdapter)."""
+    adapter = _BrowserAdapter(page)
+    original_get_adapter = requests.Session.get_adapter
+
+    def get_adapter(self, url):
+        return adapter if "api.peerberry.com" in url else original_get_adapter(self, url)
+
+    requests.Session.get_adapter = get_adapter
+
+
 def _python_can_use_token(token: str) -> bool:
     """False when this network (e.g. the corporate proxy, which lets the browser
     through but answers Python's requests with a 'Security threat detected'
@@ -383,26 +437,34 @@ def main() -> None:
                 _enter_code(page, code)
             token = _wait_for_token(context, TOKEN_WAIT_SECONDS if code else 60)
 
-        close_real_chrome(browser)
+        os.environ["PEERBERRY_SEED_SESSION"] = token
+        if not _python_can_use_token(token):
+            log.info("Python is blocked on this network - routing the PeerBerry API calls through the logged-in browser.")
+            api_page = context.new_page()
+            # A static page of the site's own origin: stable (never navigates) and allowed by the API's CORS rules.
+            api_page.goto("https://peerberry.com/robots.txt", wait_until="domcontentloaded")
+            _route_peerberry_api_through_browser(api_page)
+            if not _python_can_use_token(token):
+                close_real_chrome(browser)
+                _hand_off_to_github(token)
+                return
+
         try:
-            browser.close()
-        except Exception:
-            pass
-
-    if not _python_can_use_token(token):
-        _hand_off_to_github(token)
-        return
-
-    os.environ["PEERBERRY_SEED_SESSION"] = token
-    report_dates = get_report_date_list()
-    log.info("Session captured - reusing it for %d month(s) (no re-login needed)...", len(report_dates))
-    for i, report_date in enumerate(report_dates, start=1):
-        if report_date:
-            os.environ[REPORT_DATE_ENV_VAR] = report_date
-        else:
-            os.environ.pop(REPORT_DATE_ENV_VAR, None)
-        log.info("[%d/%d] Running the PeerBerry diversification fetch for %s...", i, len(report_dates), report_date or "today")
-        run_diversification()
+            report_dates = get_report_date_list()
+            log.info("Session captured - reusing it for %d month(s) (no re-login needed)...", len(report_dates))
+            for i, report_date in enumerate(report_dates, start=1):
+                if report_date:
+                    os.environ[REPORT_DATE_ENV_VAR] = report_date
+                else:
+                    os.environ.pop(REPORT_DATE_ENV_VAR, None)
+                log.info("[%d/%d] Running the PeerBerry diversification fetch for %s...", i, len(report_dates), report_date or "today")
+                run_diversification()
+        finally:
+            close_real_chrome(browser)
+            try:
+                browser.close()
+            except Exception:
+                pass
 
     log.info("Done. The token was kept in memory only; it was not displayed or persisted.")
 

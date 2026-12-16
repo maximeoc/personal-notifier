@@ -184,7 +184,6 @@ from shared.remaining_duration import (
     overdue_months_and_days,
     remaining_months_and_days,
 )
-from shared.loan_durations import durations_from_json_items, parse_amount, record_platform_loan_durations
 from shared.report_date import get_report_now, is_current_month
 from shared.retry import retry_call
 from shared.session_cache import get_or_refresh_session
@@ -1224,10 +1223,6 @@ def run() -> None:
         if available_balance is not None:
             fill_geographic_repartition_uninvested_amount("Lendermarket", available_balance)
 
-        record_platform_loan_durations(
-            "Lendermarket", "Crowdlending",
-            lambda: durations_from_json_items((inv, parse_amount(inv.get("remainingPrincipal"))) for inv in investments),
-        )
         # Own try/except: the "durée" tab is a secondary view, its failure
         # must not fail the whole run.
         try:

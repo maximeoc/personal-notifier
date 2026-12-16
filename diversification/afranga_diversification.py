@@ -170,7 +170,6 @@ from shared.remaining_duration import (
     overdue_months_and_days,
     remaining_months_and_days,
 )
-from shared.loan_durations import DurationExtraction, LoanDuration, months_between, record_platform_loan_durations
 from shared.report_date import get_report_now, is_current_month
 from shared.retry import retry_call
 from shared.session_cache import get_or_refresh_session
@@ -522,8 +521,6 @@ def aggregate_remaining_durations(session: requests.Session, investments: list, 
                 except Exception:
                     log.exception("Failed to fetch the panel dates of loan %s.", loan_key)
                     panel_dates[loan_key] = (None, None, None)
-            # Conservées pour l'onglet « durées prêts » (durations_from_panel_dates).
-            inv["maturity_date"], _, inv["base_term"] = panel_dates[loan_key]
             return panel_dates[loan_key]
 
         status = (inv.get("status") or "").lower()
@@ -549,20 +546,6 @@ def aggregate_remaining_durations(session: requests.Session, investments: list, 
                 log.warning("No base term found for an investment of %s (%.2f EUR) - excluded from the 'taux' sheet.", originator, inv.get("outstanding", 0.0))
             rates.add(originator, term, inv.get("outstanding", 0.0), inv.get("rate"), base_term=base_term)
     return result
-
-
-def durations_from_panel_dates(investments: list, today: date) -> DurationExtraction:
-    """Durée initiale (« Loan Term ») et restante (« Maturity ») de chaque prêt pour l'onglet « durées prêts »,
-    à partir des dates de panneau déjà lues par aggregate_remaining_durations()."""
-    loans = []
-    for inv in investments:
-        maturity, base_term = inv.get("maturity_date"), inv.get("base_term")
-        loans.append(LoanDuration(
-            amount=inv.get("outstanding", 0.0),
-            term_months=base_term[0] + base_term[1] / 30.4375 if base_term else None,
-            remaining_months=max(months_between(today, maturity), 0.0) if maturity else None,
-        ))
-    return DurationExtraction(loans, source="panneau Afranga (Loan Term / Maturity)")
 
 
 def aggregate_by_originator(investments: list) -> list:
@@ -1834,10 +1817,6 @@ def run() -> None:
                 fill_rate_amounts("Afranga", rates)
             except Exception:
                 log.exception("Failed to update the 'taux' sheet for Afranga.")
-        # Onglet « durées prêts » : réutilise les dates des panneaux lues ci-dessus.
-        record_platform_loan_durations(
-            "Afranga", "Crowdlending", lambda: durations_from_panel_dates(investments, today_date),
-        )
 
 
 if __name__ == "__main__":
