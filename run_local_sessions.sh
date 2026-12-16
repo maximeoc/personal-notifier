@@ -18,6 +18,10 @@
 # Cron example (WSL must be running; `sudo service cron start`), every 4 hours:
 #   0 */4 * * * /bin/bash /mnt/c/Users/E090154/Documents/personal-notifier/run_local_sessions.sh --once
 #
+# Before each pass, scripts/check_code_version.py checks that this folder holds
+# all of origin/main_v2 (otherwise the pass is skipped: `git pull` first); after
+# it, scripts/check_sheet_health.py checks the "durée" tab of the Google Sheet.
+#
 # Logs: ~/.personal_notifier_logs/local_sessions.log
 
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
@@ -79,10 +83,19 @@ run_platform() {
 
 run_pass() {
     RESULTS=()
+    # Never a pass with code older than origin/main_v2: stale code damaged the
+    # Google Sheet on 2026-12-16 (see scripts/check_code_version.py).
+    "$PYTHON" -m scripts.check_code_version 2>&1 | tee -a "$LOG_FILE"
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+        log "Pass skipped: update this folder (git pull)."
+        return
+    fi
     run_platform "Lande" "diversification.lande_get_session"
     run_platform "Mintos" "diversification.mintos_get_session"
     run_platform "PeerBerry" "diversification.peerberry_get_session"
     log "Summary: ${RESULTS[*]}"
+    # Read-only check of the "durée" tab after this pass's writes (e-mail on anomaly).
+    "$PYTHON" -m scripts.check_sheet_health --context "run_local_sessions.sh sur $(hostname)" 2>&1 | tee -a "$LOG_FILE"
 }
 
 if ! flock -n 9; then

@@ -28,6 +28,10 @@ else
     exit 1
 fi
 
+# Never run code older than origin/main_v2: stale code damaged the Google Sheet
+# on 2026-12-16 (see scripts/check_code_version.py).
+"$PYTHON" -m scripts.check_code_version || exit 1
+
 START_MONTH="${1:-}"
 END_MONTH="${2:-}"
 
@@ -68,11 +72,19 @@ print_summary() {
     if [ "$lande_exit" -eq 0 ]; then echo "Lande:  OK"; else echo "Lande:  FAILED (exit $lande_exit)"; fi
 }
 
+# Read-only check of the "durée" tab after the writes (e-mail on anomaly, see scripts/check_sheet_health.py).
+check_sheet() {
+    echo
+    echo "${CYAN}=== Sheet check ===${RESET}"
+    "$PYTHON" -m scripts.check_sheet_health --context "run_manual_platform.sh sur $(hostname)"
+}
+
 if [ -z "$START_MONTH" ] && [ -z "$END_MONTH" ]; then
     # Une valeur héritée du terminal ferait traiter d'anciens mois : les durées de prêts ne s'écrivent que pour le mois courant.
     unset REPORT_DATE REPORT_DATE_MONTHS
     invoke_platforms
     print_summary
+    check_sheet
     exit 0
 fi
 
@@ -134,4 +146,5 @@ invoke_platforms
 unset REPORT_DATE_MONTHS REPORT_DATE
 
 print_summary
+check_sheet
 exit 0

@@ -16,6 +16,11 @@ if ($MinDelayMinutes -lt 0 -or $MaxDelayMinutes -lt $MinDelayMinutes) {
 
 Set-Location $PSScriptRoot
 
+# Never run code older than origin/main_v2: stale code damaged the Google Sheet
+# on 2026-12-16 (see scripts/check_code_version.py).
+.\.venv\Scripts\python.exe -m scripts.check_code_version
+if ($LASTEXITCODE -ne 0) { exit 1 }
+
 Remove-Item Env:\REPORT_DATE -ErrorAction SilentlyContinue
 Remove-Item Env:\REPORT_DATE_MONTHS -ErrorAction SilentlyContinue
 
@@ -75,3 +80,7 @@ finally {
 Write-Host "`n=== Summary ===" -ForegroundColor Cyan
 Write-Host ("Mintos: {0}" -f $(if ($mintosExit -eq 0) { "OK" } else { "FAILED (exit $mintosExit)" }))
 Write-Host ("Lande:  {0}" -f $(if ($landeExit -eq 0) { "OK" } else { "FAILED (exit $landeExit)" }))
+
+# Read-only check of the "durée" tab after the writes (e-mail on anomaly, see scripts/check_sheet_health.py).
+Write-Host "`n=== Sheet check ===" -ForegroundColor Cyan
+.\.venv\Scripts\python.exe -m scripts.check_sheet_health --context "run_manual_platform_current_month.ps1 sur $env:COMPUTERNAME"

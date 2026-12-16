@@ -25,6 +25,11 @@ param(
 
 Set-Location $PSScriptRoot
 
+# Never run code older than origin/main_v2: stale code damaged the Google Sheet
+# on 2026-12-16 (see scripts/check_code_version.py).
+.\.venv\Scripts\python.exe -m scripts.check_code_version
+if ($LASTEXITCODE -ne 0) { exit 1 }
+
 if (-not $StartMonth -and -not $EndMonth) {
     $StartMonth = Read-Host "Mois de début (MM/AAAA), ou laissez vide pour le mois en cours"
     if ($StartMonth) {
@@ -46,6 +51,12 @@ function Invoke-Platforms {
     $script:landeExit = $LASTEXITCODE
 }
 
+# Read-only check of the "durée" tab after the writes (e-mail on anomaly, see scripts/check_sheet_health.py).
+function Invoke-SheetCheck {
+    Write-Host "`n=== Sheet check ===" -ForegroundColor Cyan
+    .\.venv\Scripts\python.exe -m scripts.check_sheet_health --context "run_manual_platform.ps1 sur $env:COMPUTERNAME"
+}
+
 if (-not $StartMonth -and -not $EndMonth) {
     # Une valeur héritée du terminal ferait traiter d'anciens mois : les durées de prêts ne s'écrivent que pour le mois courant.
     Remove-Item Env:\REPORT_DATE -ErrorAction SilentlyContinue
@@ -55,6 +66,7 @@ if (-not $StartMonth -and -not $EndMonth) {
     Write-Host "`n=== Summary ===" -ForegroundColor Cyan
     Write-Host ("Mintos: {0}" -f $(if ($mintosExit -eq 0) { "OK" } else { "FAILED (exit $mintosExit)" }))
     Write-Host ("Lande:  {0}" -f $(if ($landeExit -eq 0) { "OK" } else { "FAILED (exit $landeExit)" }))
+    Invoke-SheetCheck
     exit 0
 }
 
@@ -98,3 +110,4 @@ Remove-Item Env:\REPORT_DATE -ErrorAction SilentlyContinue
 Write-Host "`n=== Summary ===" -ForegroundColor Cyan
 Write-Host ("Mintos: {0}" -f $(if ($mintosExit -eq 0) { "OK" } else { "FAILED (exit $mintosExit)" }))
 Write-Host ("Lande:  {0}" -f $(if ($landeExit -eq 0) { "OK" } else { "FAILED (exit $landeExit)" }))
+Invoke-SheetCheck

@@ -91,6 +91,56 @@ permissions:
   contents: read
 
 jobs:
+  # Contrôle de l'onglet « durée » du Google Sheet une fois toutes les plateformes passées : needs recap_email (le
+  # dernier job de la chaîne) et always() pour tourner même si des jobs ont échoué ou ont été sautés. Lecture seule ;
+  # e-mail en cas d'anomalie (au plus une fois par 24 h pour les mêmes anomalies, état gardé en cache) et job en échec
+  # pour que l'anomalie se voie aussi dans GitHub (voir scripts/check_sheet_health.py). Placé en tête de liste pour ne
+  # pas entrer en conflit avec les jobs qu'upstream (UgoWithoutH/notifier) ajoute en fin de fichier.
+  sheet_health:
+    needs: recap_email
+    if: ${{ always() }}
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore last sheet health alert
+        uses: actions/cache/restore@v6
+        with:
+          path: diversification/sheet_health_state.json
+          key: sheet-health-state-${{ github.run_id }}
+          restore-keys: |
+            sheet-health-state-
+
+      - name: Check the "durée" tab of the Google Sheet
+        env:
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+        run: python -m scripts.check_sheet_health --context "GitHub Actions (Diversification Reports)"
+
+      - name: Save last sheet health alert
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: diversification/sheet_health_state.json
+          key: sheet-health-state-${{ github.run_id }}
+
   swaper:
     if: ${{ inputs.run_swaper }}
     runs-on: ubuntu-22.04
