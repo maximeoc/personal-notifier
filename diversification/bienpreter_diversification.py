@@ -196,6 +196,23 @@ computed via Shapley. Note "XIRR Cash drag" here is the LIFETIME (since-
 inception) share, distinct from the plain monthly "Cash drag" row above,
 which is unchanged.
 
+UPDATE 2026-12-16 (live audit of the 964 operations): the real labels are
+"Dépôt de fonds", "Retrait de fonds", "Bonus", "Prélèvements fiscaux",
+"Remboursement mensuel/anticipé total/anticipé partiel", "Intention de prêt
+acceptée" (not "Investissement"), "Rétractation de l'intention de prêt" and
+"Vente de prêt" (CASH_FLOW_LABELS/REALLOCATION_LABELS). Any other label is
+reported (log.warning + e-mail, see shared/flow_types.py) instead of being
+silently ignored.
+A repayment row can come without any "Capital remboursé / Intérêts
+remboursés" panel (2 rows live: 2026-12-03 and 2026-12-16, 1.73 EUR of gross
+interest in total, the exact gap with the dashboard's "Intérêts bruts
+reçus"). Its interest is then read from the loan's own due dates,
+GET /api/v2/contracts/{id} (`dueDates` with status 2 = paid, same day, capital
++ interest == the row's amount), see _interest_from_contract_api(). If that
+fails, the row is reported (log.warning + e-mail) instead. Rows whose panel
+only has "Capital remboursé" (no interest, 14 live) are legitimate and not
+reported.
+
 Required env vars:
     BIENPRETER_EMAIL, BIENPRETER_PASSWORD -> Bienpreter account credentials
 Optional:
@@ -234,6 +251,7 @@ from shared.report_date import get_report_now, is_current_month
 from shared.retry import retry_call
 from shared.session_cache import get_or_refresh_session, save_session_state
 from shared.notifier import send_bienpreter_geo_issues_email
+from shared.flow_types import report_unknown_flow_types
 from shared.state import load_state, save_state
 from shared.weighted_average import INVESTED_BALANCE_LABEL, NON_INVESTED_BALANCE_LABEL, compute_time_weighted_average
 from shared.monthly_yield_waterfall import compute_monthly_yield_shares
@@ -267,8 +285,9 @@ REPORT_TIMEZONE = ZoneInfo("Europe/Paris")
 SESSION_STATE_FILE = Path(__file__).parent / "bienpreter_diversification_session_state.json"
 XIRR_CASHFLOWS_STATE_FILE = Path(__file__).parent / "bienpreter_xirr_cashflows_state.json"
 # Bump when the cached row shape changes (v2: interest/embedded tax parsed from each row's detail panel;
-# v3: v2 caches still held pre-panel-parsing rows with no interest for early 2025, forcing a full refetch).
-XIRR_CACHE_SCHEMA_VERSION = 3
+# v3: v2 caches still held pre-panel-parsing rows with no interest for early 2025, forcing a full refetch;
+# v4: rows carry `hasPanel`/`contractId`, and panel-less repayments get their interest from the contract API).
+XIRR_CACHE_SCHEMA_VERSION = 4
 XIRR_CASHFLOWS_STATE_DEFAULT = {"rows": [], "last_fetched_date": None, "schema_version": XIRR_CACHE_SCHEMA_VERSION}
 # Rows can be posted days after their own date, so re-fetch this many days before the cache frontier.
 XIRR_CACHE_OVERLAP_DAYS = 30
@@ -506,6 +525,37 @@ def _api_get_json(session: requests.Session, url: str, params: dict = None) -> d
         r = session.get(url, params=params, headers=headers, timeout=30)
     r.raise_for_status()
     return r.json()
+
+
+def _interest_from_contract_api(session: requests.Session, contract_id: str, row_date: str, row_amount: float):
+    """Gross interest ("12.34") of a repayment row that has no detail panel,
+    from the loan's due dates (GET /api/v2/contracts/{id}, verified live
+    2026-12-16): the paid due dates (`status` 2) of that day must add up,
+    capital + gross interest, to the row's amount, otherwise None (the
+    caller then reports the row instead of guessing)."""
+    try:
+        data = _api_get_json(session, f"https://www.bienpreter.com/api/v2/contracts/{contract_id}")
+    except (requests.RequestException, ValueError):
+        log.warning("Could not read the due dates of contract %s - repayment of %s left without interest.", contract_id, row_date)
+        return None
+    capital = interest = 0.0
+    for due in data.get("dueDates") or []:
+        if due.get("status") != 2 or not due.get("date"):
+            continue
+        try:
+            due_moment = datetime.fromisoformat(str(due["date"]).replace("Z", "+00:00"))
+            due_capital = float(due.get("capitalAmount") or 0.0)
+            due_interest = float(due.get("interestAmount") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if due_moment.tzinfo:
+            due_moment = due_moment.astimezone(REPORT_TIMEZONE)
+        if due_moment.strftime("%Y-%m-%d") == row_date:
+            capital += due_capital
+            interest += due_interest
+    if interest <= 0 or abs(capital + interest - row_amount) > 0.011:
+        return None
+    return f"{interest:.2f}"
 
 
 def _get_contracts_page(session: requests.Session, params: dict) -> dict:
@@ -890,8 +940,10 @@ def _fetch_operations_page(session: requests.Session, start_date: str, end_date:
         # amount is NET of the tax (no separate "Prélèvements fiscaux" row) - so the panel is the only
         # complete source for gross interest and that embedded tax.
         details_match = re.search(r'transaction__project__details[^>]*>(.*?)</div>\s*</td>', row_html, re.DOTALL)
+        has_panel = False
         if details_match:
             details_text = html.unescape(_strip_tags(details_match.group(1)))
+            has_panel = bool(re.search(r"Capital remboursé|Intérêts remboursés", details_text))
             panel_interests = re.findall(r"Intérêts remboursés\s*:\s*([\d.,\s]+?)\s*€", details_text)
             if panel_interests:
                 interest_texts = panel_interests
@@ -903,12 +955,24 @@ def _fetch_operations_page(session: requests.Session, start_date: str, end_date:
                 if panel_tax > 0 and abs(row_amount - (panel_capital + panel_interest_total - panel_tax)) <= 0.011:
                     embedded_tax = panel_tax
 
+        contract_match = re.search(r"/u/mes-prets/(\d+)", row_html)
+        contract_id = contract_match.group(1) if contract_match else None
+        if label and label.startswith("Remboursement") and not has_panel and not interest_texts and contract_id and row_date:
+            row_amount = abs(_parse_amount(amount_text) or 0.0)
+            api_interest = _interest_from_contract_api(session, contract_id, row_date, row_amount)
+            if api_interest:
+                log.info("Repayment of %s EUR on %s has no detail panel - gross interest %s EUR read from contract %s.",
+                         row_amount, row_date, api_interest, contract_id)
+                interest_texts = [api_interest]
+
         rows.append(
             {
                 "label": label,
                 "amountText": amount_text,
                 "interestTexts": interest_texts,
                 "embeddedTax": embedded_tax,
+                "hasPanel": has_panel,
+                "contractId": contract_id,
                 "date": row_date,
                 "balance": _parse_amount(_strip_tags(balance_match.group(1))) if balance_match else None,
             }
@@ -1122,6 +1186,54 @@ def _balance_as_of(rows: list, as_of_date: date) -> float:
     return balance
 
 
+# Operation labels seen on /u/operations (audited live 2026-12-16, 964 rows). Cash-flow/earnings labels move the
+# TOTAL account value (see _total_account_value_delta_for_row()); the others are cash <-> invested-capital
+# reallocations, net zero on the total. Any "Remboursement ..." label is a repayment (interest panel parsed
+# in _fetch_operations_page()). Anything else is reported as an unknown flow type.
+CASH_FLOW_LABELS = {"Dépôt de fonds", "Retrait de fonds", "Bonus", "Prélèvements fiscaux"}
+REALLOCATION_LABELS = {"Intention de prêt acceptée", "Rétractation de l'intention de prêt", "Vente de prêt"}
+
+
+def _is_known_operation_label(label: str) -> bool:
+    label = html.unescape(label or "")
+    return label in CASH_FLOW_LABELS or label in REALLOCATION_LABELS or label.startswith("Remboursement")
+
+
+def _report_unknown_operation_labels(rows: list) -> None:
+    """Alert (log + e-mail) on operation labels that are not classified above: their effect on the total
+    account value is unknown, so they are ignored in the XIRR/yield figures."""
+    unknown: dict = {}
+    for row in rows or []:
+        label = html.unescape(row.get("label") or "")
+        if not label or _is_known_operation_label(label):
+            continue
+        amount = _parse_amount(row.get("amountText")) or 0.0
+        count, total, _ = unknown.get(label, (0, 0.0, None))
+        unknown[label] = (count + 1, total + amount, row.get("date"))
+    report_unknown_flow_types(
+        "Bienprêter",
+        {label: f"{count} ligne(s), {total:+.2f} EUR, dernière le {last} - ignoré dans XIRR/rendement" for label, (count, total, last) in unknown.items()},
+    )
+
+
+def _report_repayments_without_details(rows: list) -> None:
+    """A repayment row with no 'Capital remboursé / Intérêts remboursés' panel at all gets its interest from the
+    contract API (_interest_from_contract_api); if that failed, its interest is missing from the gross-interest/XIRR
+    totals, so it is reported. A repayment whose panel only has the capital (zero interest) is legitimate."""
+    missing = [
+        row for row in rows or []
+        if (row.get("label") or "").startswith("Remboursement") and not row.get("interestTexts")
+        and not row.get("hasPanel")
+        and (amount := abs(_parse_amount(row.get("amountText")) or 0.0)) and abs(amount - round(amount)) > 0.005
+    ]
+    if missing:
+        total = sum(abs(_parse_amount(r.get("amountText")) or 0.0) for r in missing)
+        report_unknown_flow_types(
+            "Bienprêter",
+            {"Remboursement sans détail capital/intérêts": f"{len(missing)} ligne(s), {total:.2f} EUR - intérêts éventuels non comptés (sans panel de détail)"},
+        )
+
+
 def _total_account_value_delta_for_row(row: dict) -> float:
     """Signed change in TOTAL account value (solde disponible + capital à
     recevoir) caused by a single /u/operations row - real external
@@ -1214,6 +1326,7 @@ def fetch_current_month_interest_totals(session: requests.Session) -> dict:
     end_date = now.strftime("%Y-%m-%d")
 
     rows = fetch_all_operations(session, start_date, end_date)
+    _report_repayments_without_details(rows)
 
     gross_interest_received = 0.0
     withholding_tax = 0.0
@@ -1328,6 +1441,8 @@ def run() -> None:
     except Exception:
         log.exception("Failed to fetch the operations history - XIRR/Cash drag will not be updated.")
         all_operations = None
+
+    _report_unknown_operation_labels(all_operations)
 
     total_invested = balances["capital_to_receive"]
     avg_invested_balance = None

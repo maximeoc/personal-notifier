@@ -1,15 +1,17 @@
 <#
-Runs the LOCAL-ONLY manual-login helpers for Mintos and Lande, one after
-the other. Both open a real browser window and may need you to solve a
+Runs the manual-login helpers for Mintos, Lande and Twino, one
+after the other. They all also run in the "Diversification Reports"
+workflow; use this script for a local run or if a platform fails there.
+They open a real browser window and may need you to solve a
 CAPTCHA/Turnstile challenge by hand - just follow the on-screen prompts.
-Each platform still runs even if the other one fails.
+Each platform still runs even if another one fails.
 
 By default (nothing passed, or everything left blank at the prompt),
 fetches the CURRENT month. To backfill a single past/future month, or a
 range of several months (mirrors the "Diversification Reports" GitHub
 workflow's start_month/end_month inputs), pass -StartMonth/-EndMonth
-(MM/AAAA, inclusive range) - Mintos and Lande each log in/open the
-browser only ONCE, then reuse that same session for every month in the
+(MM/AAAA, inclusive range) - each platform logs in/opens the
+browser only ONCE, then reuses that same session for every month in the
 range (REPORT_DATE set to the LAST day of each month in turn). Passing
 just one of the two treats it as a single month.
 
@@ -17,6 +19,31 @@ Usage: .\run_manual_platform.ps1
        .\run_manual_platform.ps1 -StartMonth "06/2026"
        .\run_manual_platform.ps1 -StartMonth "01/2026" -EndMonth "06/2026"
 #>
+
+# ---------------------------------------------------------------------------
+# FALLBACK: the other platforms, if one of them breaks in the GitHub workflow.
+# Not run by this script - copy ONE line into the terminal (from this folder).
+# Credentials are read from .env. To target a past month, first set
+# $env:REPORT_DATE = "30/06/2026" (last day of the month, dd/MM/yyyy), then
+# clear it with: Remove-Item Env:\REPORT_DATE
+#
+# .\.venv\Scripts\python.exe -m diversification.swaper_diversification              # Swaper
+# .\.venv\Scripts\python.exe -m diversification.iuvo_diversification                # Iuvo
+# .\.venv\Scripts\python.exe -m diversification.afranga_diversification             # Afranga
+# .\.venv\Scripts\python.exe -m diversification.bienpreter_diversification          # Bienpreter
+# .\.venv\Scripts\python.exe -m diversification.lendermarket_diversification        # Lendermarket
+# .\.venv\Scripts\python.exe -m diversification.loanch_diversification               # Loanch
+# .\.venv\Scripts\python.exe -m diversification.monefit_diversification              # Monefit
+# .\.venv\Scripts\python.exe -m diversification.peerberry_diversification            # Peerberry
+# .\.venv\Scripts\python.exe -m diversification.goandgrow_diversification            # Go&Grow
+# .\.venv\Scripts\python.exe -m diversification.bricks_diversification               # Bricks
+# .\.venv\Scripts\python.exe -m diversification.nectaro_diversification              # Nectaro
+# .\.venv\Scripts\python.exe -m diversification.debitum_diversification              # Debitum
+# .\.venv\Scripts\python.exe -m diversification.income_marketplace_diversification   # Income Marketplace
+#
+# Mintos, Lande and Twino (below) go through their *_get_session helper, which
+# logs in with a real browser, then runs the matching *_diversification module.
+# ---------------------------------------------------------------------------
 
 param(
     [string]$StartMonth = "",
@@ -49,6 +76,10 @@ function Invoke-Platforms {
     Write-Host "`n=== Lande ===" -ForegroundColor Cyan
     .\.venv\Scripts\python.exe -m diversification.lande_get_session
     $script:landeExit = $LASTEXITCODE
+
+    Write-Host "`n=== Twino ===" -ForegroundColor Cyan
+    .\.venv\Scripts\python.exe -m diversification.twino_get_session
+    $script:twinoExit = $LASTEXITCODE
 }
 
 # Read-only check of the "durée" tab after the writes (e-mail on anomaly, see scripts/check_sheet_health.py).
@@ -66,6 +97,7 @@ if (-not $StartMonth -and -not $EndMonth) {
     Write-Host "`n=== Summary ===" -ForegroundColor Cyan
     Write-Host ("Mintos: {0}" -f $(if ($mintosExit -eq 0) { "OK" } else { "FAILED (exit $mintosExit)" }))
     Write-Host ("Lande:  {0}" -f $(if ($landeExit -eq 0) { "OK" } else { "FAILED (exit $landeExit)" }))
+    Write-Host ("Twino:  {0}" -f $(if ($twinoExit -eq 0) { "OK" } else { "FAILED (exit $twinoExit)" }))
     Invoke-SheetCheck
     exit 0
 }
@@ -110,4 +142,5 @@ Remove-Item Env:\REPORT_DATE -ErrorAction SilentlyContinue
 Write-Host "`n=== Summary ===" -ForegroundColor Cyan
 Write-Host ("Mintos: {0}" -f $(if ($mintosExit -eq 0) { "OK" } else { "FAILED (exit $mintosExit)" }))
 Write-Host ("Lande:  {0}" -f $(if ($landeExit -eq 0) { "OK" } else { "FAILED (exit $landeExit)" }))
+Write-Host ("Twino:  {0}" -f $(if ($twinoExit -eq 0) { "OK" } else { "FAILED (exit $twinoExit)" }))
 Invoke-SheetCheck
