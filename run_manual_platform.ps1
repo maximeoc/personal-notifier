@@ -77,9 +77,10 @@ function Invoke-Platforms {
     .\.venv\Scripts\python.exe -m diversification.lande_get_session
     $script:landeExit = $LASTEXITCODE
 
-    Write-Host "`n=== Twino ===" -ForegroundColor Cyan
-    .\.venv\Scripts\python.exe -m diversification.twino_get_session
-    $script:twinoExit = $LASTEXITCODE
+    # Twino disabled on main_v2 (no Twino account), as in diversification.yml.
+    # Write-Host "`n=== Twino ===" -ForegroundColor Cyan
+    # .\.venv\Scripts\python.exe -m diversification.twino_get_session
+    # $script:twinoExit = $LASTEXITCODE
 }
 
 # Read-only check of the "durée" tab after the writes (e-mail on anomaly, see scripts/check_sheet_health.py).
@@ -97,7 +98,7 @@ if (-not $StartMonth -and -not $EndMonth) {
     Write-Host "`n=== Summary ===" -ForegroundColor Cyan
     Write-Host ("Mintos: {0}" -f $(if ($mintosExit -eq 0) { "OK" } else { "FAILED (exit $mintosExit)" }))
     Write-Host ("Lande:  {0}" -f $(if ($landeExit -eq 0) { "OK" } else { "FAILED (exit $landeExit)" }))
-    Write-Host ("Twino:  {0}" -f $(if ($twinoExit -eq 0) { "OK" } else { "FAILED (exit $twinoExit)" }))
+    # Write-Host ("Twino:  {0}" -f $(if ($twinoExit -eq 0) { "OK" } else { "FAILED (exit $twinoExit)" }))
     Invoke-SheetCheck
     exit 0
 }
@@ -142,5 +143,5 @@ Remove-Item Env:\REPORT_DATE -ErrorAction SilentlyContinue
 Write-Host "`n=== Summary ===" -ForegroundColor Cyan
 Write-Host ("Mintos: {0}" -f $(if ($mintosExit -eq 0) { "OK" } else { "FAILED (exit $mintosExit)" }))
 Write-Host ("Lande:  {0}" -f $(if ($landeExit -eq 0) { "OK" } else { "FAILED (exit $landeExit)" }))
-Write-Host ("Twino:  {0}" -f $(if ($twinoExit -eq 0) { "OK" } else { "FAILED (exit $twinoExit)" }))
+# Write-Host ("Twino:  {0}" -f $(if ($twinoExit -eq 0) { "OK" } else { "FAILED (exit $twinoExit)" }))
 Invoke-SheetCheck

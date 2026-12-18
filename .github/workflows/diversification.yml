@@ -83,11 +83,13 @@ on:
       # Chrome whose "Verify you are human" checkbox is clicked (see
       # diversification/twino_get_session.py). Verified from a GitHub runner
       # on 2026-12-18.
-      run_twino:
-        description: "Twino"
-        type: boolean
-        required: false
-        default: true
+      # Disabled on main_v2: no Twino account. The twino job below is skipped
+      # (inputs.run_twino is empty) and lande still runs (always()).
+      # run_twino:
+      #   description: "Twino"
+      #   type: boolean
+      #   required: false
+      #   default: true
       # Lande (Cloudflare Turnstile, same approach as Twino): verified from a
       # GitHub runner on 2026-12-18.
       run_lande:
