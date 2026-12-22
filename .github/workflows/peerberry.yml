@@ -1,12 +1,6 @@
 name: PeerBerry Monitor
 
 on:
-  # Runs by itself every 30 minutes (GitHub only fires `schedule` from the repository's
-  # default branch, and may delay a run by several minutes at busy times). Still launchable
-  # by hand, or from a cron-job.org job (POST .../workflows/peerberry.yml/dispatches) if a
-  # faster cadence is wanted: the monitor then re-times that job itself (PEERBERRY_CRON_JOB_ID).
-  schedule:
-    - cron: '*/30 * * * *'
   workflow_dispatch: {}
 
 permissions:
@@ -34,13 +28,10 @@ jobs:
         run: pip install -r requirements.txt
 
       # No Playwright/Chromium install needed - PeerBerry logs in via a pure-
-      # HTTP replay of its login/2FA API flow instead of a browser (see
+      # HTTP replay of its login/2FA API flow instead (see
       # monitors/peerberry_monitor.py's module docstring) - just
       # `requests`/`pyotp`, already in requirements.txt. The session (bearer
-      # token + refresh token) is persisted too: reused until it expires, then
-      # renewed with the refresh token. Only when that fails does a real login
-      # happen, where PeerBerry e-mails a code that the monitor reads back over
-      # IMAP (IMAP_* below, defaulting to the SMTP_* mailbox).
+      # token) is persisted too and reused until it expires, then refreshed.
       - name: Restore persisted state (last notified balance + cron schedule + session)
         uses: actions/cache/restore@v6
         with:
@@ -58,11 +49,6 @@ jobs:
           PEERBERRY_PASSWORD: ${{ secrets.PEERBERRY_PASSWORD }}
           PEERBERRY_TOTP_SECRET: ${{ secrets.PEERBERRY_TOTP_SECRET }}
           PEERBERRY_SEED_SESSION: ${{ secrets.PEERBERRY_SEED_SESSION }}
-          # Mailbox that receives PeerBerry's e-mailed code. All optional: unset
-          # (empty), they default to the SMTP_* host/user/password below.
-          IMAP_HOST: ${{ secrets.IMAP_HOST }}
-          IMAP_USER: ${{ secrets.IMAP_USER }}
-          IMAP_PASSWORD: ${{ secrets.IMAP_PASSWORD }}
           CRON_JOB_API_KEY: ${{ secrets.CRON_JOB_API_KEY }}
           PEERBERRY_CRON_JOB_ID: ${{ secrets.PEERBERRY_CRON_JOB_ID }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}

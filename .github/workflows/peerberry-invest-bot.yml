@@ -76,10 +76,6 @@ jobs:
           PEERBERRY_PASSWORD: ${{ secrets.PEERBERRY_PASSWORD }}
           PEERBERRY_TOTP_SECRET: ${{ secrets.PEERBERRY_TOTP_SECRET }}
           PEERBERRY_SEED_SESSION: ${{ secrets.PEERBERRY_SEED_SESSION }}
-          # Mailbox that receives PeerBerry's e-mailed code (optional, defaults to SMTP_*).
-          IMAP_HOST: ${{ secrets.IMAP_HOST }}
-          IMAP_USER: ${{ secrets.IMAP_USER }}
-          IMAP_PASSWORD: ${{ secrets.IMAP_PASSWORD }}
           DURATION_SECONDS: ${{ github.event.inputs.duration }}
           POLL_INTERVAL_SECONDS: ${{ github.event.inputs.poll_interval_seconds }}
           MIN_INVESTMENT_AMOUNT: ${{ github.event.inputs.min_investment_amount }}
