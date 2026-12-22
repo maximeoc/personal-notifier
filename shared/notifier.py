@@ -870,6 +870,24 @@ def _send_plain_email(subject: str, body: str, label: str) -> bool:
         return False
 
 
+def send_peerberry_login_failure_email(reason: str, cooldown) -> bool:
+    """Sent by monitors/peerberry_monitor.py when its login from the CI failed (e.g. the e-mailed
+    code could not be read). `cooldown` (timedelta) = how long it then waits before trying again,
+    each attempt making PeerBerry e-mail a new code. True if sent."""
+    hours = int(cooldown.total_seconds() // 3600)
+    subject = "[PeerBerry][ÉCHEC] connexion impossible depuis la CI"
+    body = "\n".join([
+        "Le monitor PeerBerry n'a pas pu se connecter (le token en cache était expiré et le login a échoué).",
+        f"Nouvelle tentative de connexion dans {hours} h au plus tôt, pour ne pas provoquer un nouveau code par e-mail à chaque run.",
+        "",
+        f"Cause : {reason}",
+        "",
+        "À vérifier : le secret IMAP_PASSWORD (ou SMTP_PASSWORD) donne bien accès en IMAP à la boîte qui reçoit les e-mails de PeerBerry,",
+        "et PEERBERRY_EMAIL / PEERBERRY_PASSWORD / PEERBERRY_TOTP_SECRET sont à jour.",
+    ])
+    return _send_plain_email(subject, body, "PeerBerry login failure")
+
+
 def send_unknown_flow_types_email(platform: str, unknown: dict) -> bool:
     """Sent by shared/flow_types.py when a platform statement contains transaction types the
     diversification script doesn't classify (XIRR / gross return may be skewed). True if sent."""
