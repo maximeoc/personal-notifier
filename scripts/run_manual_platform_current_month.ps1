@@ -3,7 +3,7 @@ Runs the LOCAL-ONLY manual-login helpers for Mintos and Lande, one after
 the other, for the CURRENT month, with no prompt. Each platform still runs
 even if the other one fails.
 
-Usage: .\run_manual_platform_current_month.ps1
+Usage: .\scripts\run_manual_platform_current_month.ps1
 #>
 
 $MinDelayMinutes = 0
@@ -14,7 +14,7 @@ if ($MinDelayMinutes -lt 0 -or $MaxDelayMinutes -lt $MinDelayMinutes) {
     exit 1
 }
 
-Set-Location $PSScriptRoot
+Set-Location (Split-Path $PSScriptRoot -Parent)  # project root
 
 # Never run code older than origin/main_v2: stale code damaged the Google Sheet
 # on 2026-12-16 (see scripts/check_code_version.py).

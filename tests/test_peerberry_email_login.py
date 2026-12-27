@@ -150,6 +150,7 @@ class LoginFlowTest(unittest.TestCase):
             mock.patch.object(pb, "PEERBERRY_EMAIL", "user@example.org"),
             mock.patch.object(pb, "PEERBERRY_PASSWORD", "secret"),
             mock.patch.object(pb, "PEERBERRY_TOTP_SECRET", "JBSWY3DPEHPK3PXP"),
+            mock.patch.object(pb, "imap_is_configured", return_value=True),
             mock.patch.dict("os.environ", ENV),
         ]
         for p in patches:
@@ -199,6 +200,30 @@ class LoginFlowTest(unittest.TestCase):
                 pb.login(session)
         read_code.assert_called_once()
 
+    def test_code_is_typed_in_when_run_by_hand_without_imap(self):
+        session = FakeSession({
+            pb.LOGIN_URL: [FakeResponse(body={"otp_identifier": "ident-1"})],
+            pb.EMAIL_CODE_URL: [FakeResponse(body={"access_token": "AT", "refresh_token": "RT"})],
+        })
+        with mock.patch.object(pb, "imap_is_configured", return_value=False), \
+                mock.patch.object(pb.sys.stdin, "isatty", return_value=True), \
+                mock.patch("builtins.input", return_value=" 987654 ") as ask, \
+                mock.patch.object(pb, "fetch_latest_code") as read_code:
+            self.assertEqual(pb.login(session), "AT")
+        ask.assert_called_once()
+        read_code.assert_not_called()
+        self.assertEqual(session.calls[1], (pb.EMAIL_CODE_URL, {"code": "987654", "identifier": "ident-1"}))
+
+    def test_no_prompt_without_a_terminal_and_without_imap(self):
+        session = FakeSession({pb.LOGIN_URL: [FakeResponse(body={"otp_identifier": "ident-1"})]})
+        with mock.patch.object(pb, "imap_is_configured", return_value=False), \
+                mock.patch.object(pb.sys.stdin, "isatty", return_value=False), \
+                mock.patch.dict("os.environ", {}, clear=True), \
+                mock.patch("builtins.input") as ask:
+            with self.assertRaises(email_code.EmailCodeError):
+                pb.login(session)
+        ask.assert_not_called()
+
     def test_rejected_code_raises(self):
         session = FakeSession({
             pb.LOGIN_URL: [FakeResponse(body={"otp_identifier": "ident-1"})],
@@ -234,11 +259,9 @@ class OpenSessionTest(unittest.TestCase):
         for p in (
             mock.patch.object(pb, "SESSION_STATE_FILE", self.session_file),
             mock.patch.object(pb, "STATE_FILE", self.state_file),
-            mock.patch.object(pb, "send_peerberry_login_failure_email"),
         ):
             p.start()
             self.addCleanup(p.stop)
-        self.alert = pb.send_peerberry_login_failure_email
 
     def persisted_session(self, refresh_token="RT"):
         s = requests.Session()
@@ -279,18 +302,16 @@ class OpenSessionTest(unittest.TestCase):
             self.assertEqual(pb.open_session(requests.Session(), {}), 3.0)
         login.assert_called_once()
 
-    def test_failed_login_sets_the_cooldown_and_alerts_once(self):
+    def test_failed_login_sets_the_cooldown(self):
         state = {}
         with mock.patch.object(pb, "login", side_effect=RuntimeError("no mail")):
             with self.assertRaises(RuntimeError):
                 pb.open_session(requests.Session(), state)
         self.assertTrue(state["last_login_failure_at"])
-        self.alert.assert_called_once()
         with mock.patch.object(pb, "login") as login:
             with self.assertRaises(pb.LoginCooldown):
                 pb.open_session(requests.Session(), state)
         login.assert_not_called()
-        self.alert.assert_called_once()
 
     def test_cooldown_expires(self):
         state = {"last_login_failure_at": (datetime.now(timezone.utc) - pb.LOGIN_FAILURE_COOLDOWN - timedelta(minutes=1)).isoformat()}

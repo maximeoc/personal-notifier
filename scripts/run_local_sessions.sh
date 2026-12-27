@@ -11,12 +11,12 @@
 # out and the next cycle tries again.
 #
 # Usage:
-#   ./run_local_sessions.sh            # loop, every 4 hours
-#   ./run_local_sessions.sh --every 6  # loop, every 6 hours
-#   ./run_local_sessions.sh --once     # a single pass (for cron / Task Scheduler)
+#   ./scripts/run_local_sessions.sh            # loop, every 4 hours
+#   ./scripts/run_local_sessions.sh --every 6  # loop, every 6 hours
+#   ./scripts/run_local_sessions.sh --once     # a single pass (for cron / Task Scheduler)
 #
 # Cron example (WSL must be running; `sudo service cron start`), every 4 hours:
-#   0 */4 * * * /bin/bash /mnt/c/Users/E090154/Documents/personal-notifier/run_local_sessions.sh --once
+#   0 */4 * * * /bin/bash /mnt/c/Users/E090154/Documents/personal-notifier/scripts/run_local_sessions.sh --once
 #
 # Before each pass, scripts/check_code_version.py checks that this folder holds
 # all of origin/main_v2 (otherwise the pass is skipped: `git pull` first); after
@@ -24,7 +24,7 @@
 #
 # Logs: ~/.personal_notifier_logs/local_sessions.log
 
-cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
 if [ -x ".venv/bin/python" ]; then
     PYTHON=".venv/bin/python"

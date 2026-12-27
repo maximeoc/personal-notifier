@@ -30,10 +30,10 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       - name: Restore persisted state (already-notified loan IDs + cron schedule + session)
         uses: actions/cache/restore@v6

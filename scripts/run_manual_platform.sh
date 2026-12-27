@@ -13,11 +13,11 @@
 # range (REPORT_DATE set to the LAST day of each month in turn). Passing
 # just one of the two treats it as a single month.
 #
-# Usage: ./run_manual_platform.sh
-#        ./run_manual_platform.sh 06/2026
-#        ./run_manual_platform.sh 01/2026 06/2026
+# Usage: ./scripts/run_manual_platform.sh
+#        ./scripts/run_manual_platform.sh 06/2026
+#        ./scripts/run_manual_platform.sh 01/2026 06/2026
 
-cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
 if [ -x ".venv/bin/python" ]; then
     PYTHON=".venv/bin/python"

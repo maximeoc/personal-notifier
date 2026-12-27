@@ -33,7 +33,7 @@ TR_PIN=1234
 ```
 
 ```powershell
-.\run_portfolio_import.ps1 -FetchTradeRepublic -DryRun
+.\scripts\run_portfolio_import.ps1 -FetchTradeRepublic -DryRun
 ```
 
 Depuis WSL / Linux :
@@ -74,13 +74,13 @@ Il suffit alors d'ajouter leurs alias dans `FIELD_ALIASES`.
 Contrôler les données sans toucher à Google Sheets :
 
 ```powershell
-.\run_portfolio_import.ps1 -DryRun
+.\scripts\run_portfolio_import.ps1 -DryRun
 ```
 
 Synchroniser l'onglet `Positions ETF` :
 
 ```powershell
-.\run_portfolio_import.ps1
+.\scripts\run_portfolio_import.ps1
 ```
 
 Les variables `GOOGLE_SHEET_ID` et `GOOGLE_CREDENTIALS` sont les mêmes que
@@ -93,7 +93,7 @@ global.
 Une tâche du Planificateur de tâches Windows peut exécuter quotidiennement :
 
 ```text
-powershell.exe -ExecutionPolicy Bypass -File "C:\chemin\personal-notifier\run_portfolio_import.ps1"
+powershell.exe -ExecutionPolicy Bypass -File "C:\chemin\personal-notifier\scripts\run_portfolio_import.ps1"
 ```
 
 Cette tâche automatise la lecture et la mise à jour de la feuille. Le

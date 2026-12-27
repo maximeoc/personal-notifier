@@ -4,11 +4,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-Set-Location $PSScriptRoot
+$root = Split-Path $PSScriptRoot -Parent
+Set-Location $root
 
-$python = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+$python = Join-Path $root ".venv\Scripts\python.exe"
 if (-not (Test-Path $python)) {
-    throw "Environnement Python absent. Crée .venv et installe requirements.txt avant de lancer l'import."
+    throw "Environnement Python absent. Crée .venv et installe requirements/requirements.txt avant de lancer l'import."
 }
 
 # Never run code older than origin/main_v2: stale code damaged the Google Sheet

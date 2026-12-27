@@ -32,12 +32,15 @@ return an access_token but an identifier, and PeerBerry e-mails a 6-digit code (
       POST https://api.peerberry.com/v1/investor/login/email-code  json=
       {"code": "<6 digits>", "identifier": "<from step 1>"} -> `{"access_token",
       "refresh_token", ...}` (a TOTP step 2 may still follow, handled the same way).
+  1c. Run by hand in a terminal with no IMAP access (local use), the code is typed in
+      instead; the session saved afterwards (and renewed by the refresh_token) makes
+      the following unattended runs need no code.
   4. The refresh_token is persisted with the session (peerberry_monitor_session_state.json,
      cached between runs) and exchanged for a new access_token when the old one expires:
      POST https://api.peerberry.com/v1/investor/refresh-token  json=
      {"access_token", "refresh_token"}. A real login (hence an e-mailed code) is only
      needed when that refresh is refused. After a failed login, no other one is attempted for
-     LOGIN_FAILURE_COOLDOWN (one alert e-mail is sent) - each attempt makes PeerBerry e-mail a
+     LOGIN_FAILURE_COOLDOWN - each attempt makes PeerBerry e-mail a
      new code. Both new endpoints' request shapes come from the front-end code and have not been
      exercised against the live API yet: the first CI run is the real test.
 
@@ -98,9 +101,9 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from shared.notifier import send_peerberry_available_email, send_peerberry_login_failure_email
+from shared.notifier import send_peerberry_available_email
 from shared.cron_schedule import ensure_schedule, apply_startup_jitter
-from shared.email_code import fetch_latest_code
+from shared.email_code import fetch_latest_code, is_configured as imap_is_configured
 from shared.state import load_state, save_state
 from shared.session_cache import load_session_state, save_session_state
 
@@ -210,9 +213,13 @@ def _post_login_step(session: requests.Session, url: str, payload: dict, what: s
 
 
 def _submit_email_code(session: requests.Session, identifier: str, not_before: datetime) -> dict:
-    """Read the code PeerBerry just e-mailed (IMAP, see shared/email_code.py) and send it back."""
-    log.info("PeerBerry asks for an e-mailed confirmation code - reading it from the mailbox (IMAP)...")
-    code = fetch_latest_code(EMAIL_CODE_SENDER, not_before)
+    """Send back the code PeerBerry just e-mailed: asked on the terminal when run by hand
+    without IMAP access (local use), otherwise read from the mailbox (IMAP, see shared/email_code.py)."""
+    if not imap_is_configured() and sys.stdin.isatty():
+        code = input("PeerBerry vient d'envoyer un code de confirmation par e-mail. Saisis-le ici : ").strip()
+    else:
+        log.info("PeerBerry asks for an e-mailed confirmation code - reading it from the mailbox (IMAP)...")
+        code = fetch_latest_code(EMAIL_CODE_SENDER, not_before)
     return _post_login_step(session, EMAIL_CODE_URL, {"code": code, "identifier": identifier}, "e-mailed code")
 
 
@@ -411,10 +418,9 @@ def open_session(session: requests.Session, state: dict) -> float:
     try:
         login(session)
         balance = fetch_available_money(session)
-    except Exception as exc:
+    except Exception:
         state["last_login_failure_at"] = datetime.now(timezone.utc).isoformat()
         save_state(STATE_FILE, state)
-        send_peerberry_login_failure_email(f"{type(exc).__name__}: {exc}", LOGIN_FAILURE_COOLDOWN)
         raise
     if state.get("last_login_failure_at"):
         state["last_login_failure_at"] = None
@@ -427,9 +433,9 @@ def run() -> None:
         log.error("PEERBERRY_EMAIL and PEERBERRY_PASSWORD environment variables are required.")
         sys.exit(1)
 
-    # GitHub's own `schedule:` already fires at irregular moments; the jitter only exists
-    # to blur the fixed cadence of a cron-job.org trigger (and would burn runner minutes here).
-    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
+    # The jitter only exists to blur the fixed cadence of a cron-job.org trigger (which reaches
+    # GitHub as a workflow_dispatch); a run started by hand / by a local scheduler skips it.
+    if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
         apply_startup_jitter(CRON_SCHEDULE_STATE_FILE)
 
     log.info("Starting PeerBerry monitor run (pure HTTP, no browser).")

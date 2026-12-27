@@ -1,12 +1,9 @@
 name: PeerBerry Monitor
 
 on:
-  # Runs by itself every 30 minutes (GitHub only fires `schedule` from the repository's
-  # default branch, and may delay a run by several minutes at busy times). Still launchable
-  # by hand, or from a cron-job.org job (POST .../workflows/peerberry.yml/dispatches) if a
-  # faster cadence is wanted: the monitor then re-times that job itself (PEERBERRY_CRON_JOB_ID).
-  schedule:
-    - cron: '*/30 * * * *'
+  # Manual / cron-job.org trigger only (POST .../workflows/peerberry.yml/dispatches). The
+  # monitor now mostly runs locally (monitors/peerberry_monitor.py): from a runner, PeerBerry
+  # e-mails a code that needs IMAP access to the mailbox (see IMAP_* below).
   workflow_dispatch: {}
 
 permissions:
@@ -28,10 +25,10 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # No Playwright/Chromium install needed - PeerBerry logs in via a pure-
       # HTTP replay of its login/2FA API flow instead of a browser (see

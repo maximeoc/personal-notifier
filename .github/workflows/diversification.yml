@@ -137,10 +137,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       - name: Restore last sheet health alert
         uses: actions/cache/restore@v6
@@ -186,10 +186,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       - name: Remove broken third-party apt repos (Azure CLI / Microsoft)
         run: |
@@ -206,7 +206,7 @@ jobs:
           # Playwright started shipping chrome-headless-shell as a separate
           # download, so headless launches failed with "Executable doesn't
           # exist" despite a cache hit. Bumping invalidates that stale entry.
-          key: ${{ runner.os }}-playwright-v2-${{ hashFiles('requirements.txt') }}
+          key: ${{ runner.os }}-playwright-v2-${{ hashFiles('requirements/requirements.txt') }}
 
       - name: Install Playwright Chromium (cache miss only)
         if: steps.playwright-cache.outputs.cache-hit != 'true'
@@ -289,10 +289,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       - name: Remove broken third-party apt repos (Azure CLI / Microsoft)
         run: |
@@ -305,7 +305,7 @@ jobs:
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-v2-${{ hashFiles('requirements.txt') }}
+          key: ${{ runner.os }}-playwright-v2-${{ hashFiles('requirements/requirements.txt') }}
 
       - name: Install Playwright Chromium (cache miss only)
         if: steps.playwright-cache.outputs.cache-hit != 'true'
@@ -373,10 +373,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # No Playwright/Chromium install needed - Iuvo logs in via a
       # pure-HTTP replay of its legacy TeleBid/TB p2p login API instead
@@ -442,10 +442,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # No Playwright/Chromium install needed - Afranga logs in via a
       # pure-HTTP replay of its Laravel CSRF `_token` + TOTP login flow
@@ -510,10 +510,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # No Playwright/Chromium install needed - Bienpreter logs in via a
       # pure-HTTP replay of its login form instead (see
@@ -576,10 +576,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # No Playwright/Chromium install needed - Lendermarket logs in via a
       # pure-HTTP replay of its CSRF/XSRF + TOTP login flow instead (see
@@ -646,10 +646,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # No Playwright/Chromium install needed - Loanch logs in via a
       # pure-HTTP replay of its django-allauth "headless" login/2FA API
@@ -716,10 +716,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # No Playwright/Chromium install needed - Monefit logs in via a
       # pure-HTTP replay of its login API instead (see
@@ -786,10 +786,10 @@ jobs:
   #       with:
   #         python-version: "3.12"
   #         cache: pip
-  #         cache-dependency-path: requirements.txt
+  #         cache-dependency-path: requirements/requirements.txt
 
   #     - name: Install Python dependencies
-  #       run: pip install -r requirements.txt
+  #       run: pip install -r requirements/requirements.txt
 
   #     # No Playwright/Chromium install needed - PeerBerry logs in via a
   #     # pure-HTTP replay of its login/2FA API flow instead (see
@@ -850,10 +850,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # No Playwright/Chromium install needed - Go & Grow's Cloudflare
       # bot-management blocks Playwright/CDP-driven navigation
@@ -916,10 +916,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # No Playwright/Chromium install needed - Bricks logs in via a
       # pure-HTTP replay of its sign-in API instead (see
@@ -980,10 +980,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # No Playwright/Chromium install needed - Nectaro logs in via a
       # pure-HTTP replay of its login + TOTP two-factor API flow instead
@@ -1047,10 +1047,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # No Playwright/Chromium install needed - Debitum logs in via a
       # pure-HTTP replay of its OAuth password-grant + TOTP flow instead
@@ -1114,10 +1114,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       - name: Remove broken third-party apt repos (Azure CLI / Microsoft)
         run: |
@@ -1130,7 +1130,7 @@ jobs:
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-v2-${{ hashFiles('requirements.txt') }}
+          key: ${{ runner.os }}-playwright-v2-${{ hashFiles('requirements/requirements.txt') }}
 
       - name: Install Playwright Chromium (cache miss only)
         if: steps.playwright-cache.outputs.cache-hit != 'true'
@@ -1204,10 +1204,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # Twino's Cloudflare challenge blocks every Playwright-launched browser
       # (tested), so diversification/twino_get_session.py starts the runner's
@@ -1307,10 +1307,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       - name: Install Xvfb (virtual display for a non-headless Chrome)
         run: |
@@ -1402,10 +1402,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       - name: Install Xvfb (virtual display for a non-headless Chrome)
         run: |
@@ -1501,10 +1501,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       - name: Install Xvfb (virtual display for a non-headless Chrome)
         run: |
@@ -1594,10 +1594,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       - name: Install Xvfb (virtual display for a non-headless Chrome)
         run: |
@@ -1677,10 +1677,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements/requirements.txt
 
       # Runs after every platform job above ("if: always()", regardless of
       # any individual job's success/failure) - re-reads each platform's

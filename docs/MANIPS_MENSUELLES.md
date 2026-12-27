@@ -48,7 +48,7 @@ python -m portfolio.sheet_bourse             # écrire dans « dashboard 2026 »
 À lancer depuis un **réseau personnel** : le proxy d'entreprise a un certificat auto-signé et fait échouer la connexion (la vérification SSL n'est jamais désactivée).
 
 ```bash
-pip install -r requirements-esalia.txt                 # une seule fois
+pip install -r requirements/requirements-esalia.txt    # une seule fois
 python -m portfolio.esalia_fetch                       # positions du jour (code reçu par mail ou SMS)
 python -m portfolio.esalia_fetch --transactions        # historique des versements et abondements
 python -m portfolio.sheet_pee --dry-run

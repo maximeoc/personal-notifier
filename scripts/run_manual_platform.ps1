@@ -15,14 +15,14 @@ browser only ONCE, then reuses that same session for every month in the
 range (REPORT_DATE set to the LAST day of each month in turn). Passing
 just one of the two treats it as a single month.
 
-Usage: .\run_manual_platform.ps1
-       .\run_manual_platform.ps1 -StartMonth "06/2026"
-       .\run_manual_platform.ps1 -StartMonth "01/2026" -EndMonth "06/2026"
+Usage: .\scripts\run_manual_platform.ps1
+       .\scripts\run_manual_platform.ps1 -StartMonth "06/2026"
+       .\scripts\run_manual_platform.ps1 -StartMonth "01/2026" -EndMonth "06/2026"
 #>
 
 # ---------------------------------------------------------------------------
 # FALLBACK: the other platforms, if one of them breaks in the GitHub workflow.
-# Not run by this script - copy ONE line into the terminal (from this folder).
+# Not run by this script - copy ONE line into the terminal (from the project root).
 # Credentials are read from .env. To target a past month, first set
 # $env:REPORT_DATE = "30/06/2026" (last day of the month, dd/MM/yyyy), then
 # clear it with: Remove-Item Env:\REPORT_DATE
@@ -50,7 +50,7 @@ param(
     [string]$EndMonth = ""
 )
 
-Set-Location $PSScriptRoot
+Set-Location (Split-Path $PSScriptRoot -Parent)  # project root
 
 # Never run code older than origin/main_v2: stale code damaged the Google Sheet
 # on 2026-12-16 (see scripts/check_code_version.py).

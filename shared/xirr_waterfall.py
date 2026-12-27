@@ -4,7 +4,7 @@ to the real XIRR (not to an arbitrary "all factors neutralized" gap).
 
 Added 2026-09-09 as an ALTERNATIVE to shared/xirr_shapley.py's Shapley-value
 decomposition, for side-by-side comparison only - NOT wired into any
-*_diversification.py script (see _compare_shapley_vs_waterfall.py).
+*_diversification.py script.
 
 Unlike shared/xirr_shapley.py (which neutralizes factors FROM the real
 value - its "all neutralized" reference point is generally NOT a 0% return,
