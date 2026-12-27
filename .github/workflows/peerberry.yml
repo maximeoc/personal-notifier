@@ -1,9 +1,6 @@
 name: PeerBerry Monitor
 
 on:
-  # Manual / cron-job.org trigger only (POST .../workflows/peerberry.yml/dispatches). The
-  # monitor now mostly runs locally (monitors/peerberry_monitor.py): from a runner, PeerBerry
-  # e-mails a code that needs IMAP access to the mailbox (see IMAP_* below).
   workflow_dispatch: {}
 
 permissions:
@@ -31,13 +28,10 @@ jobs:
         run: pip install -r requirements/requirements.txt
 
       # No Playwright/Chromium install needed - PeerBerry logs in via a pure-
-      # HTTP replay of its login/2FA API flow instead of a browser (see
+      # HTTP replay of its login/2FA API flow instead (see
       # monitors/peerberry_monitor.py's module docstring) - just
       # `requests`/`pyotp`, already in requirements.txt. The session (bearer
-      # token + refresh token) is persisted too: reused until it expires, then
-      # renewed with the refresh token. Only when that fails does a real login
-      # happen, where PeerBerry e-mails a code that the monitor reads back over
-      # IMAP (IMAP_* below, defaulting to the SMTP_* mailbox).
+      # token) is persisted too and reused until it expires, then refreshed.
       - name: Restore persisted state (last notified balance + cron schedule + session)
         uses: actions/cache/restore@v6
         with:
@@ -55,11 +49,6 @@ jobs:
           PEERBERRY_PASSWORD: ${{ secrets.PEERBERRY_PASSWORD }}
           PEERBERRY_TOTP_SECRET: ${{ secrets.PEERBERRY_TOTP_SECRET }}
           PEERBERRY_SEED_SESSION: ${{ secrets.PEERBERRY_SEED_SESSION }}
-          # Mailbox that receives PeerBerry's e-mailed code. All optional: unset
-          # (empty), they default to the SMTP_* host/user/password below.
-          IMAP_HOST: ${{ secrets.IMAP_HOST }}
-          IMAP_USER: ${{ secrets.IMAP_USER }}
-          IMAP_PASSWORD: ${{ secrets.IMAP_PASSWORD }}
           CRON_JOB_API_KEY: ${{ secrets.CRON_JOB_API_KEY }}
           PEERBERRY_CRON_JOB_ID: ${{ secrets.PEERBERRY_CRON_JOB_ID }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
