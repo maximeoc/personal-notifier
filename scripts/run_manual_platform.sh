@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Runs the LOCAL-ONLY manual-login helpers for Mintos and Lande, one after
-# the other. Both open a real browser window and may need you to solve a
-# CAPTCHA/Turnstile challenge by hand - just follow the on-screen prompts.
-# Each platform still runs even if the other one fails.
+# Runs the LOCAL-ONLY manual-login helpers for Mintos, Lande and PeerBerry, one
+# after the other. Each opens a real browser window and may need you to solve a
+# CAPTCHA/Turnstile challenge or type an e-mailed code by hand - just follow the on-screen prompts.
+# Each platform still runs even if another one fails.
 #
 # By default (nothing passed, or everything left blank at the prompt),
 # fetches the CURRENT month. To backfill a single past/future month, or a
 # range of several months (mirrors the "Diversification Reports" GitHub
 # workflow's start_month/end_month inputs), pass START_MONTH [END_MONTH]
-# (MM/AAAA, inclusive range) - Mintos and Lande each log in/open the
+# (MM/AAAA, inclusive range) - each platform logs in/opens the
 # browser only ONCE, then reuse that same session for every month in the
 # range (REPORT_DATE set to the LAST day of each month in turn). Passing
 # just one of the two treats it as a single month.
@@ -53,6 +53,7 @@ RESET=$'\033[0m'
 
 mintos_exit=0
 lande_exit=0
+peerberry_exit=0
 
 invoke_platforms() {
     echo "${CYAN}=== Mintos ===${RESET}"
@@ -63,13 +64,19 @@ invoke_platforms() {
     echo "${CYAN}=== Lande ===${RESET}"
     "$PYTHON" -m diversification.lande_get_session
     lande_exit=$?
+
+    echo
+    echo "${CYAN}=== PeerBerry ===${RESET}"
+    "$PYTHON" -m diversification.peerberry_get_session
+    peerberry_exit=$?
 }
 
 print_summary() {
     echo
     echo "${CYAN}=== Summary ===${RESET}"
-    if [ "$mintos_exit" -eq 0 ]; then echo "Mintos: OK"; else echo "Mintos: FAILED (exit $mintos_exit)"; fi
-    if [ "$lande_exit" -eq 0 ]; then echo "Lande:  OK"; else echo "Lande:  FAILED (exit $lande_exit)"; fi
+    if [ "$mintos_exit" -eq 0 ]; then echo "Mintos:    OK"; else echo "Mintos:    FAILED (exit $mintos_exit)"; fi
+    if [ "$lande_exit" -eq 0 ]; then echo "Lande:     OK"; else echo "Lande:     FAILED (exit $lande_exit)"; fi
+    if [ "$peerberry_exit" -eq 0 ]; then echo "PeerBerry: OK"; else echo "PeerBerry: FAILED (exit $peerberry_exit)"; fi
 }
 
 # Read-only check of the "durée" tab after the writes (e-mail on anomaly, see scripts/check_sheet_health.py).
@@ -135,7 +142,7 @@ while [ $((cur_year * 12 + cur_month)) -le $((end_year * 12 + end_month)) ]; do
 done
 
 # One login/browser session, reused for every month (see mintos_get_session.py/
-# lande_get_session.py's REPORT_DATE_MONTHS handling) instead of relaunching
+# lande_get_session.py/peerberry_get_session.py's REPORT_DATE_MONTHS handling) instead of relaunching
 # the browser and logging in again for each month.
 REPORT_DATE_MONTHS=$(IFS=,; echo "${report_dates[*]}")
 export REPORT_DATE_MONTHS
